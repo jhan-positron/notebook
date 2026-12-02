@@ -20,6 +20,13 @@ REPO-PRIMARY (no external canonical): edit them here.
   K / V and how they relate, with Qwen3-4B-Instruct-2507 byte arithmetic
   (computed from the source's size formulas, not measured).
   Rendered view: https://htmlpreview.github.io/?https://github.com/jhan-positron/notebook/blob/main/artifacts/common-knowledge/tron-book-page-token-kv.html
+- `GatedDeltaNet.html` — gated attention and Gated DeltaNet: sections 2.5 and
+  2.6 of Sebastian Raschka's article "Beyond Standard LLMs" (quoted unchanged),
+  with added explanations of the code and added diagrams.
+  Generated page, not repo-primary: the generator `gen_page.py` and the check
+  script `check.py` are at
+  `claude-agentsrv:/home/jhan/workspace/ai-runs/gated-deltanet-page/` (not copied here).
+  Rendered view: https://htmlpreview.github.io/?https://github.com/jhan-positron/notebook/blob/main/artifacts/common-knowledge/GatedDeltaNet.html
 
 ## Generated-report lineage backfill (2026-09-20)
 
