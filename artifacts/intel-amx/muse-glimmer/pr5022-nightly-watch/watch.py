@@ -539,6 +539,8 @@ def main():
         save("table-log.json", log)
         ev = (ev or []) + ["TABLE %s: section \"%s\"" % ("ADDED" if old is None else "UPDATED", snap["title"])]
     status["table_log"] = [log[k] for k in sorted(log, reverse=True)]
+    # Notes written by hand for single nights, keyed by the nightly date. The page shows them under the table of the date.
+    status["night_notes"] = load("night-notes.json", {})
     with open(os.path.join(HERE, "status.json"), "w") as f:
         json.dump(status, f, indent=1)
     with open(os.path.join(HERE, "report.html"), "w") as f:

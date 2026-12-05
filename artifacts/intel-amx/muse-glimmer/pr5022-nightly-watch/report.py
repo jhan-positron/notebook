@@ -324,6 +324,14 @@ def snapshot_html(snap):
     return "".join(o)
 
 
+def notes_html(notes, date):
+    """The hand-written notes of one nightly date (data/night-notes.json), as a block under the table of that date."""
+    items = (notes or {}).get(date) or []
+    if not items:
+        return ""
+    return '<div class="nnote"><h4>Notes on this night</h4>%s</div>' % "".join("<p>%s</p>" % E(t) for t in items)
+
+
 def snapshot_markdown(snap):
     """The same table as Markdown text, for the chat report."""
     head = snap["head"]
@@ -357,6 +365,9 @@ a{color:#1757ac}
 .sw{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px}
 .sw.intel{background:var(--intel)}.sw.amd{background:var(--amd)}
 .sub{color:var(--ink2);font-size:13px}
+.nnote{background:var(--notebg);color:var(--noteink);border-radius:8px;padding:10px 14px;min-width:0}
+.nnote h4{margin:0 0 4px;font:600 14px/1.35 var(--body)}
+.nnote p{margin:6px 0 0;font-size:14px;overflow-wrap:anywhere}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:8px 24px;font-size:14px}
 .facts div{min-width:0}
 .panel{margin:0;min-width:0}
@@ -454,6 +465,9 @@ svg.addEventListener('blur',off);
 svg.addEventListener('keydown',function(e){if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();
 var i=(cur<0?pts.length-1:cur)+(e.key==='ArrowLeft'?-1:1);sel(Math.max(0,Math.min(pts.length-1,i)));}});
 });
+function toEnd(root){root.querySelectorAll('.scroll').forEach(function(s){if(s.querySelector('table.days'))s.scrollLeft=s.scrollWidth;});}
+toEnd(document);window.addEventListener('load',function(){toEnd(document);});
+document.querySelectorAll('details').forEach(function(d){d.addEventListener('toggle',function(){if(d.open)toEnd(d);});});
 document.querySelectorAll('.toc a').forEach(function(a){a.addEventListener('click',function(e){
 var t=document.getElementById(a.getAttribute('href').slice(1));if(!t)return;if(t.tagName==='DETAILS')t.open=true;
 e.preventDefault();t.scrollIntoView({block:'start'});});});
@@ -519,6 +533,7 @@ def render(status):
 
     # One section per date, newest first. Each holds the Glimmer table as it stood for that nightly.
     log = status.get("table_log") or [glimmer_snapshot(status)]
+    notes = status.get("night_notes") or {}
     arr = status.get("arrived") or {}
     toc = [("night-" + x["date"], x["title"]) for x in log] + [
         ("expectation-check", "Expectation check"),
@@ -533,19 +548,21 @@ def render(status):
         '<li><a href="#%s">%s</a></li>' % (i, E(t)) for i, t in toc))
     for k, x in enumerate(log):
         if k == 0:
-            o.append('<section id="night-%s"><h2>%s</h2><div class="card">%s</div><p class="sub" style="margin-top:8px">'
+            o.append('<section id="night-%s"><h2>%s</h2><div class="card">%s%s</div><p class="sub" style="margin-top:8px">'
                      'The section name is the date of the nightly report, the same date as in the title of the Slack report. %s '
                      'Normal is the median of the baseline nights. The band is the range around the normal that still counts as no change. '
                      'TPS is tokens per second. TTFT is the time to first token, the measure of prefill. '
                      'The percentage in a day column is the change from the normal. For the decode rate a positive change is faster. '
-                     'For the TTFT a negative change is faster.</p></section>' % (
-                         x["date"], E(x["title"]), snapshot_html(x),
+                     'For the TTFT a negative change is faster. '
+                     'A table wider than the page opens at its newest columns. Scroll it to the left for the baseline columns.</p></section>' % (
+                         x["date"], E(x["title"]), snapshot_html(x), notes_html(notes, x["date"]),
                          "Day 1 is the first nightly whose tron build contains PR 5022." if x["days"] else
                          "No nightly contains PR 5022 yet. From the first such nightly on, each night adds two columns: the decode rate and the TTFT."))
         else:
             if k == 1:
                 o.append('<section class="older"><h3>Earlier dates</h3>')
-            o.append('<details id="night-%s"><summary>%s</summary>%s</details>' % (x["date"], E(x["title"]), snapshot_html(x)))
+            o.append('<details id="night-%s"><summary>%s</summary>%s%s</details>' % (
+                x["date"], E(x["title"]), snapshot_html(x), notes_html(notes, x["date"])))
     if len(log) > 1:
         o.append("</section>")
 
