@@ -324,3 +324,53 @@ Related: [claude_20261125_manual-run-sh-for-crb-perf-capture.md](../../handoffs/
 - `ai-runs/handoff-relocated/exec/scratch-relocated/5580b561/verify-safety/tools/scen.py` -> `claude-agentsrv:/home/jhan/workspace/ai-runs/handoff-relocated/exec/scratch-relocated/5580b561/verify-safety/tools/scen.py` (6853 bytes). origin: `claude-agentsrv:/tmp/claude-0/-home-jhan-workspace-ai-proj-arm-crb/5580b561-5d79-4843-8268-4fd921b91f81/scratchpad/verify-safety/tools/scen.py`
 - `ai-runs/handoff-relocated/exec/workflows/review-manual-run-wf_6eeae9a7-1f0.js` -> `claude-agentsrv:/home/jhan/workspace/ai-runs/handoff-relocated/exec/workflows/review-manual-run-wf_6eeae9a7-1f0.js` (15524 bytes). origin: `claude-agentsrv:/home/jhan/.claude/projects/-home-jhan-workspace-ai-proj-arm-crb/5580b561-5d79-4843-8268-4fd921b91f81/workflows/scripts/review-manual-run-wf_6eeae9a7-1f0.js`
 
+
+## Batch: 2026-12-04 SCOPE:auto run (Claude, claude-dev-eros)
+
+Registered by the 2026-12-04 `SCOPE: auto` handoff run of claude-handoff-generation-prompt.md. `claude-dev-eros` is the podman container on the dev server `dev-eros`, where Claude Code runs since 2026-11-27. It mounts the same home directory as `claude-agentsrv`, so a canonical path that an earlier batch wrote with the host name `claude-agentsrv:` or `agentsrv:` under `/home/jhan` names the same file. `/tmp` is not shared between the two containers. Repo path -> canonical path (bytes). Canonical -> repo; edit the canonical file first.
+
+Mappings used by the new files of this batch (repo prefix -> canonical prefix, files):
+
+- `home/` -> `claude-dev-eros:/home/jhan/` (2 files)
+- `ai-runs/handoff-relocated/` -> `claude-dev-eros:/home/jhan/workspace/ai-runs/handoff-relocated/` (1 file)
+- `claude-config/` -> `claude-dev-eros:/home/jhan/.claude/` (1 file)
+- `home-config/` -> `claude-dev-eros:/home/jhan/.config/` (1 file)
+- `notebook-memory/` -> `claude-dev-eros:/home/jhan/.claude/projects/-home-jhan-workspace-notebook/memory/` (1 file)
+
+Refreshed from their canonical files on 2026-12-04 (registered earlier, content changed since): `agent-cpu-guard/guard.sh`, `claude-box`, `herdr-config/sessions/claude-agentsrv/session.json`, `notebook-memory/MEMORY.md`.
+
+Covers 4 handoff(s) written or updated on 2026-12-04 (see "Related" on each entry). Preserved: 6 files, 0.08 MiB in this topic. Files of these handoffs that were not copied, one reason per file (the per-file inventories are in the `.lineage.md` companions named under each report page):
+
+- (regenerable: plugin registry or plugin cache that Claude Code installs from a git repository): 594 files
+- (private configuration: Codex home folder (install packages, session store, config), not copied into a public repository): 282 files
+- (private configuration: not copied into a public repository): 6 files
+- (duplicate (running log of final answers; the session transcripts hold the same text)): 5 files
+- (on claude-sw-dev-01: directory or size not recorded, not fetched): 3 files
+- (size): 2 files
+- (pre-edit copy of a file preserved at its current state): 1 files
+- held back at the gate (email address inside, no explicit yes): 1 files
+
+Reason names: `provenance` = logs, compiled binaries, .pyc files, raw per-run captures of the engine processes (`l2/logs/`), raw workflow outputs and other rule-4 classes of the prompt. `size` = a file above 5 MiB. `regenerable` = a command rebuilds the file. `duplicate (<repo path>)` = the same bytes are already held at that repo path. `vendor material` and `private configuration` = not copied while the repository is public. `held back at the gate` = load snapshots that name the accounts of other users, files with an internal IP address, an email address or a share key of a published page, raw exports of private sources and process lists; proposed at the gate and not approved by an explicit yes.
+
+### All files of this batch
+
+Repo path -> canonical path (bytes). `origin:` = the session-store or scratchpad path a relocated file was copied from (history only, never fetched again).
+
+Related: [claude_20261127_ai-agent-server-selection-beyond-agentsrv.md](../../handoffs/claude_20261127_ai-agent-server-selection-beyond-agentsrv.md)
+
+- `home-config/containers/storage-devpool.conf` -> `claude-dev-eros:/home/jhan/.config/containers/storage-devpool.conf` (677 bytes)
+- `home/claude-dev-eros-setup.sh` -> `claude-dev-eros:/home/jhan/claude-dev-eros-setup.sh` (1413 bytes)
+- `home/dev-eros-setup.sh` -> `claude-dev-eros:/home/jhan/dev-eros-setup.sh` (1790 bytes)
+
+Related: [claude_20261201_gateddeltanet-html-into-git-repo.md](../../handoffs/claude_20261201_gateddeltanet-html-into-git-repo.md)
+
+- `ai-runs/handoff-relocated/exec/scratch-relocated/77b67059/gdn_text.txt` -> `claude-dev-eros:/home/jhan/workspace/ai-runs/handoff-relocated/exec/scratch-relocated/77b67059/gdn_text.txt` (80248 bytes). origin: `claude-dev-eros:/tmp/claude-0/-home-jhan-workspace-notebook-artifacts-common-knowledge/77b67059-a793-4991-b2a2-5be3bba95cc0/scratchpad/gdn_text.txt`
+
+Related: [claude_20261204_cheat-sheet-into-notebook-repo-and-answer-hook-check.md](../../handoffs/claude_20261204_cheat-sheet-into-notebook-repo-and-answer-hook-check.md)
+
+- `notebook-memory/claude-code-screen-check-method.md` -> `claude-dev-eros:/home/jhan/.claude/projects/-home-jhan-workspace-notebook/memory/claude-code-screen-check-method.md` (1995 bytes)
+
+Related: [claude_20261204_managing-multiple-claude-code-consoles-in-herdr.md](../../handoffs/claude_20261204_managing-multiple-claude-code-consoles-in-herdr.md)
+
+- `claude-config/hooks/save-answer.py` -> `claude-dev-eros:/home/jhan/.claude/hooks/save-answer.py` (582 bytes)
+
