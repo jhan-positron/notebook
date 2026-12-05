@@ -1015,3 +1015,12 @@ Related: [claude_20261204_managing-multiple-claude-code-consoles-in-herdr.md](..
 - `memory/claude-answer-save-hook.md` -> `claude-dev-eros:/home/jhan/.claude/projects/-home-jhan-workspace-random/memory/claude-answer-save-hook.md` (1887 bytes)
 - `random/exec/scratch-relocated/fdefdee5/save-answer.py` -> `claude-dev-eros:/home/jhan/workspace/random/exec/scratch-relocated/fdefdee5/save-answer.py` (582 bytes). origin: `claude-dev-eros:/tmp/claude-0/-home-jhan-workspace-random/fdefdee5-88be-4438-ae99-5de21584a6f0/scratchpad/save-answer.py`
 
+
+## Codex handoff preservation — 2026-12-04
+
+Canonical root mapping for this batch: `claude-dev-eros:/home/jhan/workspace/random/` -> `artifacts/tron/random/`. This is the shared home storage also visible from agentsrv. Only the entries below use this new host label.
+
+- `random/report-investigation/SKILL.md` -> `claude-dev-eros:/home/jhan/workspace/random/report-investigation/SKILL.md` (3457 bytes). The original two-part investigation-report skill, retained before the Pyramid revision. SHA-256: `8fc65ce05083b246aa1300f67199e92248a851dd2e0b30abe9bcb811f068945b`.
+  Related: [Draft present-investigation-report](../../handoffs/codex_20261130-20261201_draft-present-investigation-report.md), [Evaluate skill against Pyramid](../../handoffs/codex_20261202_evaluate-skill-against-pyramid.md).
+
+The concurrent preservation run pushed the signed Pyramid skill, its review record, and the signed placement plan and review. On 2026-12-04, all five local copies matched origin/main at d26ef4d824797903decbd61f134296cdeb12f57e. They are not recopied in this batch. This run’s approval report records the remaining artifact audit limits.
