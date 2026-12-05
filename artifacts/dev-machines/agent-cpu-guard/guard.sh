@@ -35,6 +35,9 @@ case "${HOSTNAME:-}" in
   # The host and its claude-dev container share one quota, so they share
   # one CPU list.
   agentsrv|claude-agentsrv) _acg_cpus=26-31 ;;
+  # Dev pool members (dev-eros, ...) and their containers: 32 CPUs and the
+  # same quota of 8 CPUs per user as agentsrv.
+  dev-*|claude-dev-*) _acg_cpus=26-31 ;;
   *) return 0 ;;
 esac
 
