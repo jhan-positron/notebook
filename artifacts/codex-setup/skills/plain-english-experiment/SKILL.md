@@ -21,6 +21,10 @@ If the user did not say which mode, infer it. Text supplied to you means Check. 
 
 ## The rules
 
+### Rule 0 - do not use the following words
+Unless the following words are exact tech terms used in products, do not use them: 
+- cell
+
 ### Rule 1 - No idioms, metaphors, wordplay, or uncommon words
 
 Clever phrasing costs the reader comprehension.

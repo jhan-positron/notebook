@@ -25,6 +25,13 @@ Clever phrasing costs the reader comprehension.
 
 Test: would a non-native English speaker with an engineering degree need to guess? If yes, replace with the literal verb.
 
+A label from the project records is not a plain word, and a verb needs its object.
+
+- Bad: "the test behind this finding is exploring (4 rounds on one AMD machine: it describes and does not prove)."
+  - "is exploring" is a class label of the records. The reader takes it as a task that still runs.
+  - "it describes" has no object. The reader must guess what the test describes.
+- Good: "The test behind this finding was small: 4 rounds on one AMD machine. Its result is an observation. It is not a proof."
+
 ### Rule 2 - One claim per sentence
 
 State the test, then the observation, then the meaning, each as its own sentence.
