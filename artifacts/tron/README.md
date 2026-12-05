@@ -326,7 +326,7 @@ Reason names: `provenance` = logs, compiled binaries, .pyc files, raw workflow o
 
 #### random/from-claude/lint-tla-lean-on-tron.html
 
-- mirror of `claude-agentsrv:/home/jhan/workspace/random/from-claude/lint-tla-lean-on-tron.html` (60711 canonical bytes). Related: [claude_20261122_lint-rules-tla-lean-in-tron.md](../../handoffs/claude_20261122_lint-rules-tla-lean-in-tron.md)
+- mirror of `claude-agentsrv:/home/jhan/workspace/random/from-claude/lint-tla-lean-on-tron.html` (60711 canonical bytes). Related: [claude_20261122-20261126_lint-rules-tla-lean-in-tron.md](../../handoffs/claude_20261122-20261126_lint-rules-tla-lean-in-tron.md)
   Rendered view: https://htmlpreview.github.io/?https://github.com/jhan-positron/notebook/blob/main/artifacts/tron/random/from-claude/lint-tla-lean-on-tron.html
 - generator: /home/jhan/workspace/random/exec/scratch-relocated/9e4b2a33/page/build.py
 - input: /home/jhan/workspace/random/exec/scratch-relocated/9e4b2a33/page/template.html, the example files and saved outputs in /home/jhan/workspace/random/from-claude/lint-tla-lean-on-tron, and two TRON source files in /home/jhan/workspace/ai-runs/tron-env-vars/tron-main
@@ -619,7 +619,7 @@ Related: [claude_20261122_github-repository-folder-nesting.md](../../handoffs/cl
 
 - `memory/ai-proj-github-parent-repo.md` -> `claude-agentsrv:/home/jhan/.claude/projects/-home-jhan-workspace-random/memory/ai-proj-github-parent-repo.md` (1365 bytes)
 
-Related: [claude_20261122_lint-rules-tla-lean-in-tron.md](../../handoffs/claude_20261122_lint-rules-tla-lean-in-tron.md)
+Related: [claude_20261122-20261126_lint-rules-tla-lean-in-tron.md](../../handoffs/claude_20261122-20261126_lint-rules-tla-lean-in-tron.md)
 
 - `memory/lint-tla-lean-tron-page-2026-11-22.md` -> `claude-agentsrv:/home/jhan/.claude/projects/-home-jhan-workspace-random/memory/lint-tla-lean-tron-page-2026-11-22.md` (2139 bytes)
 - `memory/tron-precommit-hook-agentsrv.md` -> `claude-agentsrv:/home/jhan/.claude/projects/-home-jhan-workspace-random/memory/tron-precommit-hook-agentsrv.md` (1765 bytes)
@@ -905,4 +905,113 @@ Related: [claude_20261122_tron-environment-variables-doc-issue.md](../../handoff
 - `smaller-tasks/tron-env-vars/work/rowcheck.py` -> `claude-agentsrv:/home/jhan/workspace/smaller-tasks/tron-env-vars/work/rowcheck.py` (3919 bytes)
 - `smaller-tasks/tron-env-vars/work/section_overrides.json` -> `claude-agentsrv:/home/jhan/workspace/smaller-tasks/tron-env-vars/work/section_overrides.json` (536 bytes)
 - `smaller-tasks/tron-env-vars/work/template.md` -> `claude-agentsrv:/home/jhan/workspace/smaller-tasks/tron-env-vars/work/template.md` (28790 bytes)
+
+
+## Batch: 2026-12-04 SCOPE:auto run (Claude, claude-dev-eros)
+
+Registered by the 2026-12-04 `SCOPE: auto` handoff run of claude-handoff-generation-prompt.md. `claude-dev-eros` is the podman container on the dev server `dev-eros`, where Claude Code runs since 2026-11-27. It mounts the same home directory as `claude-agentsrv`, so a canonical path that an earlier batch wrote with the host name `claude-agentsrv:` or `agentsrv:` under `/home/jhan` names the same file. `/tmp` is not shared between the two containers. Repo path -> canonical path (bytes). Canonical -> repo; edit the canonical file first.
+
+Mappings used by the new files of this batch (repo prefix -> canonical prefix, files):
+
+- `random/` -> `claude-dev-eros:/home/jhan/workspace/random/` (40 files)
+- `memory/` -> `claude-dev-eros:/home/jhan/.claude/projects/-home-jhan-workspace-random/memory/` (3 files)
+
+Refreshed from their canonical files on 2026-12-04 (registered earlier, content changed since): `memory/MEMORY.md`, `memory/agent-cpu-guard.md`, `memory/agentsrv-per-user-slice-caps.md`, `memory/headless-chromium-render-check.md`.
+
+Covers 4 handoff(s) written or updated on 2026-12-04 (see "Related" on each entry). Preserved: 43 files, 1.81 MiB in this topic. Files of these handoffs that were not copied, one reason per file (the per-file inventories are in the `.lineage.md` companions named under each report page):
+
+- (regenerable: plugin registry or plugin cache that Claude Code installs from a git repository): 594 files
+- (private configuration: Codex home folder (install packages, session store, config), not copied into a public repository): 282 files
+- (private configuration: not copied into a public repository): 6 files
+- (duplicate (running log of final answers; the session transcripts hold the same text)): 5 files
+- (on claude-sw-dev-01: directory or size not recorded, not fetched): 3 files
+- held back at the gate (email address inside, no explicit yes): 2 files
+- (size): 2 files
+- (regenerable: render check PNG): 1 files
+- (pre-edit copy of a file preserved at its current state): 1 files
+
+Reason names: `provenance` = logs, compiled binaries, .pyc files, raw per-run captures of the engine processes (`l2/logs/`), raw workflow outputs and other rule-4 classes of the prompt. `size` = a file above 5 MiB. `regenerable` = a command rebuilds the file. `duplicate (<repo path>)` = the same bytes are already held at that repo path. `vendor material` and `private configuration` = not copied while the repository is public. `held back at the gate` = load snapshots that name the accounts of other users, files with an internal IP address, an email address or a share key of a published page, raw exports of private sources and process lists; proposed at the gate and not approved by an explicit yes.
+
+### Report pages and their lineage
+
+#### random/from-claude/gated-deltanet-animated.html
+
+- mirror of `claude-dev-eros:/home/jhan/workspace/random/from-claude/gated-deltanet-animated.html` (72472 canonical bytes). Related: [claude_20261127-20261129_video-generation-capability.md](../../handoffs/claude_20261127-20261129_video-generation-capability.md)
+  Rendered view: https://htmlpreview.github.io/?https://github.com/jhan-positron/notebook/blob/main/artifacts/tron/random/from-claude/gated-deltanet-animated.html
+- generator: none (written by hand with Write and Edit, plus two shell edits)
+- input: none
+- input built by: none
+- sources: `/home/jhan/workspace/random/exec/scratch-relocated/f75ed81b/dl-config/config.json`: preserved config.json; `/home/jhan/workspace/random/exec/scratch-relocated/f75ed81b/dl-card/README.md`: preserved README.md; `/tmp/claude-0/-home-jhan-workspace-random/f75ed81b-abe0-4547-aef6-67161fb0dff3/scratchpad/dl-paper/paper.txt`: nothing preserved; held back at the gate (email address inside, no explicit yes) paper.txt; `/home/jhan/workspace/random/exec/scratch-relocated/f75ed81b/dl-hf/modeling_qwen3_5.py`: preserved modeling_qwen3_5.py
+- regenerate: none
+- regenerate unverified (no generator: the page was written or edited directly)
+- inventory: [gated-deltanet-animated.html.lineage.md](random/from-claude/gated-deltanet-animated.html.lineage.md) (4 lines)
+
+#### random/from-claude/agent-server-choice-2026-11-27.html
+
+- mirror of `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27.html` (186273 canonical bytes). Related: [claude_20261127_ai-agent-server-selection-beyond-agentsrv.md](../../handoffs/claude_20261127_ai-agent-server-selection-beyond-agentsrv.md)
+  Rendered view: https://htmlpreview.github.io/?https://github.com/jhan-positron/notebook/blob/main/artifacts/tron/random/from-claude/agent-server-choice-2026-11-27.html
+- generator: /home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/build_report.py
+- input: /home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/summary.json, /home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/prom/*.json, /home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/sar/sw-dev-01-sar19-all.txt, /home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/sar/sw-dev-01-cpu.csv
+- input built by: /home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/analyze.py (writes summary.json) and /home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/pull.py (reads the live Prometheus, writes the prom files); the sar files came from ssh commands on the sw-dev-01 host
+- sources: `/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/prom`: preserved active_users.json, busy_cores.json, devpool_users.json, host_cpus.json, jhan_cores_5m.json, load1_avg.json, load1_max.json, mem_avail_min.json, meta.json, psi_cpu.json, psi_io.json, psi_mem.json ...; `/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/sar`: preserved sw-dev-01-cpu.csv, sw-dev-01-sar19-all.txt
+- regenerate: python3 -B /home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/build_report.py /home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27 <OUT>
+- regenerate verified 2026-12-04 (byte-identical from the preserved copies)
+- inventory: [agent-server-choice-2026-11-27.html.lineage.md](random/from-claude/agent-server-choice-2026-11-27.html.lineage.md) (21 lines)
+
+### All files of this batch
+
+Repo path -> canonical path (bytes). `origin:` = the session-store or scratchpad path a relocated file was copied from (history only, never fetched again).
+
+Related: [claude_20261127-20261129_video-generation-capability.md](../../handoffs/claude_20261127-20261129_video-generation-capability.md)
+
+- `random/exec/scratch-relocated/f75ed81b/dl-card/README.md` -> `claude-dev-eros:/home/jhan/workspace/random/exec/scratch-relocated/f75ed81b/dl-card/README.md` (77661 bytes). origin: `claude-dev-eros:/tmp/claude-0/-home-jhan-workspace-random/f75ed81b-abe0-4547-aef6-67161fb0dff3/scratchpad/dl-card/README.md`
+- `random/exec/scratch-relocated/f75ed81b/dl-config/config.json` -> `claude-dev-eros:/home/jhan/workspace/random/exec/scratch-relocated/f75ed81b/dl-config/config.json` (3161 bytes). origin: `claude-dev-eros:/tmp/claude-0/-home-jhan-workspace-random/f75ed81b-abe0-4547-aef6-67161fb0dff3/scratchpad/dl-config/config.json`
+- `random/exec/scratch-relocated/f75ed81b/dl-gemma/modeling_gemma3.py` -> `claude-dev-eros:/home/jhan/workspace/random/exec/scratch-relocated/f75ed81b/dl-gemma/modeling_gemma3.py` (47651 bytes). origin: `claude-dev-eros:/tmp/claude-0/-home-jhan-workspace-random/f75ed81b-abe0-4547-aef6-67161fb0dff3/scratchpad/dl-gemma/modeling_gemma3.py`
+- `random/exec/scratch-relocated/f75ed81b/dl-hf/modeling_qwen3_5.py` -> `claude-dev-eros:/home/jhan/workspace/random/exec/scratch-relocated/f75ed81b/dl-hf/modeling_qwen3_5.py` (91637 bytes). origin: `claude-dev-eros:/tmp/claude-0/-home-jhan-workspace-random/f75ed81b-abe0-4547-aef6-67161fb0dff3/scratchpad/dl-hf/modeling_qwen3_5.py`
+- `random/exec/scratch-relocated/f75ed81b/tools/check.py` -> `claude-dev-eros:/home/jhan/workspace/random/exec/scratch-relocated/f75ed81b/tools/check.py` (6666 bytes). origin: `claude-dev-eros:/tmp/claude-0/-home-jhan-workspace-random/f75ed81b-abe0-4547-aef6-67161fb0dff3/scratchpad/tools/check.py`
+- `random/exec/scratch-relocated/f75ed81b/tools/txt.py` -> `claude-dev-eros:/home/jhan/workspace/random/exec/scratch-relocated/f75ed81b/tools/txt.py` (522 bytes). origin: `claude-dev-eros:/tmp/claude-0/-home-jhan-workspace-random/f75ed81b-abe0-4547-aef6-67161fb0dff3/scratchpad/tools/txt.py`
+
+Related: [claude_20261127_ai-agent-server-selection-beyond-agentsrv.md](../../handoffs/claude_20261127_ai-agent-server-selection-beyond-agentsrv.md)
+
+- `memory/dev-host-choice-2026-11-27.md` -> `claude-dev-eros:/home/jhan/.claude/projects/-home-jhan-workspace-random/memory/dev-host-choice-2026-11-27.md` (7249 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/analyze.py` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/analyze.py` (5525 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/build_report.py` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/build_report.py` (38686 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/prom/active_users.json` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/prom/active_users.json` (9831 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/prom/busy_cores.json` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/prom/busy_cores.json` (45131 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/prom/devpool_users.json` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/prom/devpool_users.json` (46406 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/prom/host_cpus.json` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/prom/host_cpus.json` (25203 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/prom/jhan_cores_5m.json` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/prom/jhan_cores_5m.json` (50306 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/prom/load1_avg.json` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/prom/load1_avg.json` (128188 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/prom/load1_max.json` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/prom/load1_max.json` (84311 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/prom/mem_avail_min.json` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/prom/mem_avail_min.json` (116082 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/prom/meta.json` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/prom/meta.json` (2549 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/prom/psi_cpu.json` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/prom/psi_cpu.json` (145324 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/prom/psi_io.json` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/prom/psi_io.json` (145861 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/prom/psi_mem.json` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/prom/psi_mem.json` (146597 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/prom/pve_busy_vcpus.json` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/prom/pve_busy_vcpus.json` (143450 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/prom/reboots_30d.json` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/prom/reboots_30d.json` (2042 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/prom/swap_free.json` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/prom/swap_free.json` (112687 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/prom/top_user_cores.json` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/prom/top_user_cores.json` (29816 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/pull.py` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/pull.py` (3539 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/sar/sw-dev-01-cpu.csv` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/sar/sw-dev-01-cpu.csv` (20743 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/sar/sw-dev-01-sar19-all.txt` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/sar/sw-dev-01-sar19-all.txt` (17160 bytes)
+- `random/from-claude/agent-server-choice-2026-11-27/summary.json` -> `claude-dev-eros:/home/jhan/workspace/random/from-claude/agent-server-choice-2026-11-27/summary.json` (7096 bytes)
+
+Related: [claude_20261202_report-investigation-skill-through-pyramid-lens.md](../../handoffs/claude_20261202_report-investigation-skill-through-pyramid-lens.md)
+
+- `memory/skill-install-locations.md` -> `claude-dev-eros:/home/jhan/.claude/projects/-home-jhan-workspace-random/memory/skill-install-locations.md` (1650 bytes)
+- `random/exec/scratch-relocated/5cdb2f5a/review-r1-body.md` -> `claude-dev-eros:/home/jhan/workspace/random/exec/scratch-relocated/5cdb2f5a/review-r1-body.md` (8947 bytes). origin: `claude-dev-eros:/tmp/claude-0/-home-jhan-workspace-random/5cdb2f5a-f175-4618-b8b7-827fa31cf48c/scratchpad/review-r1-body.md`
+- `random/exec/scratch-relocated/5cdb2f5a/review-r2-body.md` -> `claude-dev-eros:/home/jhan/workspace/random/exec/scratch-relocated/5cdb2f5a/review-r2-body.md` (6962 bytes). origin: `claude-dev-eros:/tmp/claude-0/-home-jhan-workspace-random/5cdb2f5a-f175-4618-b8b7-827fa31cf48c/scratchpad/review-r2-body.md`
+- `random/exec/scratch-relocated/5cdb2f5a/review-r3-body.md` -> `claude-dev-eros:/home/jhan/workspace/random/exec/scratch-relocated/5cdb2f5a/review-r3-body.md` (2272 bytes). origin: `claude-dev-eros:/tmp/claude-0/-home-jhan-workspace-random/5cdb2f5a-f175-4618-b8b7-827fa31cf48c/scratchpad/review-r3-body.md`
+- `random/exec/scratch-relocated/5cdb2f5a/review-r3b-body.md` -> `claude-dev-eros:/home/jhan/workspace/random/exec/scratch-relocated/5cdb2f5a/review-r3b-body.md` (2209 bytes). origin: `claude-dev-eros:/tmp/claude-0/-home-jhan-workspace-random/5cdb2f5a-f175-4618-b8b7-827fa31cf48c/scratchpad/review-r3b-body.md`
+- `random/exec/scratch-relocated/5cdb2f5a/skillcheck/installed/SKILL.md` -> `claude-dev-eros:/home/jhan/workspace/random/exec/scratch-relocated/5cdb2f5a/skillcheck/installed/SKILL.md` (3457 bytes). origin: `claude-dev-eros:/tmp/claude-0/-home-jhan-workspace-random/5cdb2f5a-f175-4618-b8b7-827fa31cf48c/scratchpad/skillcheck/installed/SKILL.md`
+- `random/exec/scratch-relocated/5cdb2f5a/skillcheck/rev/SKILL.md` -> `claude-dev-eros:/home/jhan/workspace/random/exec/scratch-relocated/5cdb2f5a/skillcheck/rev/SKILL.md` (3308 bytes). origin: `claude-dev-eros:/tmp/claude-0/-home-jhan-workspace-random/5cdb2f5a-f175-4618-b8b7-827fa31cf48c/scratchpad/skillcheck/rev/SKILL.md`
+- `random/exec/scratch-relocated/5cdb2f5a/skillcheck/rev2/SKILL.md` -> `claude-dev-eros:/home/jhan/workspace/random/exec/scratch-relocated/5cdb2f5a/skillcheck/rev2/SKILL.md` (4308 bytes). origin: `claude-dev-eros:/tmp/claude-0/-home-jhan-workspace-random/5cdb2f5a-f175-4618-b8b7-827fa31cf48c/scratchpad/skillcheck/rev2/SKILL.md`
+- `random/exec/scratch-relocated/5cdb2f5a/skillcheck/rev3/SKILL.md` -> `claude-dev-eros:/home/jhan/workspace/random/exec/scratch-relocated/5cdb2f5a/skillcheck/rev3/SKILL.md` (4778 bytes). origin: `claude-dev-eros:/tmp/claude-0/-home-jhan-workspace-random/5cdb2f5a-f175-4618-b8b7-827fa31cf48c/scratchpad/skillcheck/rev3/SKILL.md`
+- `random/report-investigation.md.review.md` -> `claude-dev-eros:/home/jhan/workspace/random/report-investigation.md.review.md` (33392 bytes)
+
+Related: [claude_20261204_managing-multiple-claude-code-consoles-in-herdr.md](../../handoffs/claude_20261204_managing-multiple-claude-code-consoles-in-herdr.md)
+
+- `memory/claude-answer-save-hook.md` -> `claude-dev-eros:/home/jhan/.claude/projects/-home-jhan-workspace-random/memory/claude-answer-save-hook.md` (1887 bytes)
+- `random/exec/scratch-relocated/fdefdee5/save-answer.py` -> `claude-dev-eros:/home/jhan/workspace/random/exec/scratch-relocated/fdefdee5/save-answer.py` (582 bytes). origin: `claude-dev-eros:/tmp/claude-0/-home-jhan-workspace-random/fdefdee5-88be-4438-ae99-5de21584a6f0/scratchpad/save-answer.py`
 
