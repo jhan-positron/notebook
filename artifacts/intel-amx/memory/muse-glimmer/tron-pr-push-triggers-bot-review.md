@@ -32,4 +32,12 @@ Seen on 2026-11-24, after the force-push of the rebased head 187da02163 at 23:11
 
 Seen on 2026-11-25, after the push of the fix e863b27272 at 01:19 UTC: `cursor[bot]` resolved its own thread within 2 minutes, without a reply from us, and `claude[bot]` reviewed after 3 minutes ("no issues"). So a bot thread may need no reply once the fix is pushed: read the thread state first.
 
+Seen on 2026-11-30 on draft PR 5666 (opened 04:44 UTC, second push 04:45 UTC, label `Skip benchmarks`, no `Run CI`): no bot review,
+no comment and no review request within 29 minutes of the second push. All observations above are from a PR that was ready for review. So a
+draft may get its bot reviews only at the step to ready for review (not verified). Read the PR again at that step.
+
+Seen again on 2026-12-05 on draft PR 5741 (opened 01:45:57 UTC, last push 01:46:30 UTC, label `Skip benchmarks`, no `Run CI`): no bot review, no comment
+and no review request within 26 minutes. Two draft PRs now show the same. The Lint job and 5 small checks still ran and passed, and the 12 build,
+test and benchmark jobs were skipped.
+
 Related: [[isaac-reviews-are-agent-pipeline]], [[tron-manual-legacy-ci-run]], [[tron-pr-post-replies-as-one-review]].

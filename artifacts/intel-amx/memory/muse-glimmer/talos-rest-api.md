@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: reference
   originSessionId: 8c78edcb-78c6-4643-820a-9f4db3e627b1
-  modified: 2026-11-26T05:44:11.649Z
+  modified: 2026-11-27T08:20:00.000Z
 ---
 
 Found on 2026-11-25 from agentsrv, no login needed. The web page is `http://talos:5174/sessions/<uuid>`; its data comes from a REST service on port 5000.
@@ -17,5 +17,7 @@ Found on 2026-11-25 from agentsrv, no login needed. The web page is `http://talo
 - Performance fields are named `<model>_tps @ <users>` and hold one string: `77.25 (std dev 0.90) TTFT 3725ms, prefill 275 tok/s (992 observed prompt tok, 1% cached) prompt=1024 generate=1536 ... users=8 mode=sharegpt`. A failed test holds `FAILED (...)`. Accuracy fields are `mmlu_pro_<model>`.
 - The decode rate and TTFT equal the numbers of the Slack report in #ci-cd-notifications (checked for 2026-11-25, both machines). The Slack report adds the thresholds and the slowest user; Talos adds the standard deviation.
 - Timing of a delphi-3bda nightly (2026-11-25): start 03:34 UTC, last performance test 05:11 UTC, last accuracy test 08:23 UTC, end 11:26 UTC. andoria-b1a3 starts at 03:06 UTC.
+
+- `GET /sessions/<uuid>/logs` (looked at 2026-11-27): `{"count": n, "entries": [...]}`, each entry `{"_source": {"entry_idx", "epoch_s", "levelname", "msg"}}`. It returns the last 1000 entries only (2 MB); the parameters size, limit, from, offset, page and start change nothing. For a finished nightly these entries are the long-run test: about 800 monitor messages, each with CPU frequency, CPU power, CPU temperatures, inlet temperature, fan speed, system power, used memory, Rinzler RSS and the per-model rates of the long run. The session record itself has `test_project` (systems_test commit), `bitfile` and `platformd`. A parser that gives the median per night: `muse-glimmer/pr5022-nightly-watch/amd-check-20261126/machine-state.py`.
 
 A parser and a per-night store exist in `muse-glimmer/pr5022-nightly-watch/watch.py` ([[pr5022-nightly-watch]]).
