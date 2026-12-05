@@ -152,6 +152,8 @@ Related: [claude_20261018_claude-skills-sync-to-codex.md](../../handoffs/claude_
 - `skills/PR-description/agents/openai.yaml` -> `claude-agentsrv:/home/jhan/.codex/skills/PR-description/agents/openai.yaml` (287 bytes)
 - `skills/PR-description/evals/evals.json` -> `claude-agentsrv:/home/jhan/.codex/skills/PR-description/evals/evals.json` (1604 bytes)
 - `skills/PR-description/references/example-how-to-review.md` -> `claude-agentsrv:/home/jhan/.codex/skills/PR-description/references/example-how-to-review.md` (2807 bytes)
+Moved on 2026-12-04: the canonical folder `~/.codex/skills/explain-bash/` was renamed to `explain-script/` on 2026-12-02, and the mirror folder followed with `git mv`. The 2 `skills/explain-bash/` entries below are history. The current entries are in the 2026-12-04 batch at the end of this file.
+
 - `skills/explain-bash/SKILL.md` -> `claude-agentsrv:/home/jhan/.codex/skills/explain-bash/SKILL.md` (1575 bytes)
 - `skills/explain-bash/agents/openai.yaml` -> `claude-agentsrv:/home/jhan/.codex/skills/explain-bash/agents/openai.yaml` (115 bytes)
 - `skills/explain-diff-html/SKILL.md` -> `claude-agentsrv:/home/jhan/.codex/skills/explain-diff-html/SKILL.md` (3042 bytes)
@@ -222,4 +224,38 @@ Related: [claude_20261120_plain-english-skill-inspection-report.md](../../handof
 
 - `skills/plain-english-experiment/SKILL.md` -> `claude-agentsrv:/home/jhan/.codex/skills/plain-english-experiment/SKILL.md` (10877 bytes)
 - `skills/plain-english-experiment/scripts/check_lengths.py` -> `claude-agentsrv:/home/jhan/.codex/skills/plain-english-experiment/scripts/check_lengths.py` (13434 bytes)
+
+
+## Batch: 2026-12-04 SCOPE:auto run (Claude, claude-dev-eros)
+
+Registered by the 2026-12-04 `SCOPE: auto` handoff run of claude-handoff-generation-prompt.md. `claude-dev-eros` is the podman container on the dev server `dev-eros`, where Claude Code runs since 2026-11-27. It mounts the same home directory as `claude-agentsrv`, so a canonical path that an earlier batch wrote with the host name `claude-agentsrv:` or `agentsrv:` under `/home/jhan` names the same file. `/tmp` is not shared between the two containers. Repo path -> canonical path (bytes). Canonical -> repo; edit the canonical file first.
+
+Mappings used by the new files of this batch (repo prefix -> canonical prefix, files):
+
+- `skills/` -> `claude-dev-eros:/home/jhan/.codex/skills/` (3 files)
+
+`skills/explain-script/` is the former `skills/explain-bash/`: the canonical folder was renamed on 2026-12-02, and this batch moved the mirror folder with `git mv` and then copied the 2 canonical files over it.
+
+Refreshed from their canonical files on 2026-12-04 (registered earlier, content changed since): `skills/plain-english-experiment/SKILL.md`, `skills/plain-english/SKILL.md`.
+
+Covers 2 handoff(s) written or updated on 2026-12-04 (see "Related" on each entry). Preserved: 3 files, 0.01 MiB in this topic. Files of these handoffs that were not copied, one reason per file (the per-file inventories are in the `.lineage.md` companions named under each report page):
+
+- (provenance: tool output of the session store): 68 files
+- (pre-edit copy of a file preserved at its current state): 8 files
+- (regenerable: file of a skill that Claude Code syncs from its skill store): 1 files
+
+Reason names: `provenance` = logs, compiled binaries, .pyc files, raw per-run captures of the engine processes (`l2/logs/`), raw workflow outputs and other rule-4 classes of the prompt. `size` = a file above 5 MiB. `regenerable` = a command rebuilds the file. `duplicate (<repo path>)` = the same bytes are already held at that repo path. `vendor material` and `private configuration` = not copied while the repository is public. `held back at the gate` = load snapshots that name the accounts of other users, files with an internal IP address, an email address or a share key of a published page, raw exports of private sources and process lists; proposed at the gate and not approved by an explicit yes.
+
+### All files of this batch
+
+Repo path -> canonical path (bytes). `origin:` = the session-store or scratchpad path a relocated file was copied from (history only, never fetched again).
+
+Related: [claude_20261201-20261202_explain-bash-skill-for-python-makefile-cmake.md](../../handoffs/claude_20261201-20261202_explain-bash-skill-for-python-makefile-cmake.md)
+
+- `skills/explain-script/SKILL.md` -> `claude-dev-eros:/home/jhan/.codex/skills/explain-script/SKILL.md` (3544 bytes)
+- `skills/explain-script/agents/openai.yaml` -> `claude-dev-eros:/home/jhan/.codex/skills/explain-script/agents/openai.yaml` (129 bytes)
+
+Related: [claude_20261202_report-investigation-skill-through-pyramid-lens.md](../../handoffs/claude_20261202_report-investigation-skill-through-pyramid-lens.md)
+
+- `skills/report-investigation/SKILL.md` -> `claude-dev-eros:/home/jhan/.codex/skills/report-investigation/SKILL.md` (4778 bytes)
 
