@@ -1,0 +1,44 @@
+# pr5666-intel-amd-20261201: settings of delphi-3b35 (the Intel test machine) for runs of rinzler by hand (level L2).
+# The machine part is the file exec/amd-regress-20261127/settings-delphi-3b35.sh, which the function test of
+# 2026-11-28 used on this machine. Added here: the arms M, E and S of the fix work (exec/amd-fix-20261128).
+# Words: tron = the inference program under test. rinzler = its production server. Arm = one rinzler file under
+# test. Engine = one rinzler process with its own FPGA cards. Instance "k,n" = the k-th of n equal parts of the
+# machine. The machine is shared: we own the second half of the cards (instance 1,2) and the CPU socket of those
+# cards. Other accounts work on the first half, so the load limits are wide and a logged-in account does not stop
+# a run.
+HOST=delphi-3b35
+BINROOT=/var/tmp/jhan
+STAGE=/home/jhan/workspace/ai-runs/amd-regress-20261127-bin
+CARDS="0000:90:00.0 0000:93:00.0 0000:b9:00.0 0000:bc:00.0"
+INST_TP4="1,2"
+INST_TP2="2,4 3,4"
+INST_TP2_SPLIT="2,4"
+INST_ONE_TP4="1,2"
+HP_PER_SLICE=4
+WEIGHTS=/opt/positron/weights/huggingface/_promoted
+FOREIGN_PROC_LIMIT=1000000
+BUSY_LIMIT=100
+export LOAD_ALLOW_USERS=1
+# Nightly packages: x = 2026-11-25 (the last one before tron PR 5022), y = 2026-11-26 (the first one with it, the
+# file that lost speed on the AMD CPU). sha256 of opt/positron/bin/rinzler of each package.
+L2_VER_x=2026.11.25-73ab1891
+L2_VER_y=2026.11.26-d78690db
+L2_SHA_x=fd70ecfa81dc80a8
+L2_SHA_y=83fc3961befa17d9
+# Builds of the fix work, made on sw-dev-01 and staged in ~/workspace/ai-runs/amd-fix-20261128-stage/unpacked:
+# M = tron main d78690dbf6, E = the test build with the offsets from the environment, S = the first form of the PR.
+L2_VER_M=swdbuild.m-d78690db
+L2_SHA_M=b2f272b7a728b502
+L2_VER_E=swdbuild.e-311138e0
+L2_SHA_E=fbd8a277d9bb7059
+L2_VER_S=swdbuild.s-986cdca5
+L2_SHA_S=197563b6ffaf52c0
+# First port of the engines. The engines listen on 127.0.0.1 only.
+L2_PORT_BASE=13900
+# CPUs for the threads that tron does not pin itself: cores of our socket that tron gives to no engine thread.
+L2_AFF_TP4="87-95"
+L2_AFF_TP2="87-90 91-95"
+# CPUs of the load client: three more free cores of our socket.
+L2_CLIENT_CPUS="72-74"
+# CPU for the file check before a run: one of our CPUs (the first half of the machine belongs to other users).
+L2_PREP_CPU=96

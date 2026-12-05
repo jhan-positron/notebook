@@ -1,0 +1,46 @@
+diff --git a/h/tron/models/self_attention.hpp b/h/tron/models/self_attention.hpp
+index 15dde043cf..00759a02e2 100644
+--- a/h/tron/models/self_attention.hpp
++++ b/h/tron/models/self_attention.hpp
+@@ -4,6 +4,7 @@
+ // #include <atomic>
+ #include <bitset>
+ #include <cmath>
++#include <cstdint>
+ #include <deque>
+ #include <limits>
+ #include <memory>  // IWYU pragma: keep
+@@ -1949,8 +1950,33 @@ struct self_attention {
+             continue;
+           }
+           relevant_k_tokens++;
++          const bool first_row_of_visit = !keys.valid();
+           if (!keys.valid()) keys = page.template k<geometry.kv>(slot, kv_head);
+           const auto k = keys[i];
++          // Software prefetch: ask the CPU for the cache lines that this loop
++          // reads rows_ahead K rows later. On the AMD EPYC 9654, without the
++          // request, the time of this loop depends on where s_pages starts
++          // inside its 4 KiB memory page. With the request it does not. The
++          // address is computed as an integer, because pointer arithmetic
++          // must not leave the K array: for the last rows_ahead tokens of a
++          // page the address lies past the K rows of the kv_block, on the
++          // first lines of its V plane. The softmax step below reads those
++          // lines next. A prefetch instruction changes no program state and
++          // cannot fault.
++          {
++            constexpr size_t rows_ahead = 8;
++            constexpr size_t row_bytes = operation_head_size * sizeof(*k.data);
++            const auto k_address = reinterpret_cast<std::uintptr_t>(k.data);
++            // Exploring variant: at the first K row of a visit, also request
++            // the rows 1 to rows_ahead - 1 after it. The regular request does
++            // not cover them.
++            for (size_t row = first_row_of_visit ? 1 : rows_ahead; row <= rows_ahead; ++row) {
++              const auto ahead = k_address + row * row_bytes;
++              for (size_t line = 0; line < row_bytes; line += cache_line_size) {
++                __builtin_prefetch(reinterpret_cast<const void*>(ahead + line));
++              }
++            }
++          }
+           for (size_t offset = 0; offset < operation_kv_mul; ++offset) {
+             s_pages[offset][i] = dot_q[offset](k);
+           }

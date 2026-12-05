@@ -1,0 +1,155 @@
+Finding 2Test of jhan of 2026-12-04: the gate set to return false (passes 601 to 604)
+Task text of jhan (2026-12-04 06:41 UTC), verbatim [Ref4]: “Please do one more text, when reverting block 1, instead of return model_head_size == HEAD_SIZE_128 && (model_kv_mul == GROUP_HEADS_4 || model_kv_mul == 16);, just do return False;. This basically tell compiler not to bring in Muse Glimmer AMX code at all, neither the data associated with it, right? E.g. the 2nd P. So we shall see no regression at AMD. But we will still cannot get rid off the code for AMD because we build one binary for both processors and cpuid read is at run time. Anyway, please do the above test to confirm my understanding”
+Short version. jhan asked for PR 5022 with return false in the gate function shape_ok, and he expected no decode perf loss on the AMD CPU. That build keeps the second buffer P, and it still loses 1.07 to 1.40 % against the build of the commit before the PR (two copies, 4 passes). A second build without the three explicit instantiations for 16 heads holds one P, and its difference to that reference stays inside the limit of 0.85 %: −0.22 % (interval −0.52 to +0.08 %).
+The builds and the runs of this test [Ref12] [Ref9]:
+Gate function. shape_ok is the compile-time condition that decides which model shapes get the AMX branch in their attention function (lines 159 to 161 of amx_attn_iface.hpp). The gate line of the word list is the one line of its body.
+Build o (a lower-case o): PR 5022 with return false as the body of shape_ok. No model shape gets the AMX branch. jhan asked for this build.
+Build l (a lower-case L): build o without the three explicit instantiations for 16 heads at the end of amx_attn.cpp. jhan did not ask for it. It is an extra. A read of the tron source before the desk read had predicted that the second P stays in build o.
+p (lower case) names a second copy of build o on the test machine. It is not the buffer P.
+Where the builds come from. Both are our builds (2 models) of the PR commit plus patch files, made on the build machine sw-dev-01 (build records of 2026-12-04 06:50 and 2026-12-04 06:49 UTC). No tron commit was made.
+Runs. Two sampler runs gave the stack place of the builds o and l. Then 4 passes ran with six builds: the reference (C), the PR build (D), the PR without the gate line (g, the revert build of 2026-12-03), build o, its second copy p, and build l. That gives 4 passes of 6 runs: 24 counted runs. Every build ran with the C library setting 3,968.
+The four statements in the task text of jhan, and what the test says on each. The statements and the verdicts are those of the README [Ref4]. The desk read (an inspection of the compiled builds with tools, without a run) answers (a), (b) and (d). The runs answer (c).
+| Statement in the task text | Verdict | Evidence
+| (a) return false keeps the AMX code of Muse Glimmer out of the build | true in part | Desk read. True for the attention function of Muse Glimmer: 0 calls of AMX functions, and all 1,771 instructions equal those of build g (the PR without the gate line). Not true for the 3 AMX kernel functions for 16 heads: they stay in the build, and nothing calls them.
+| (b) It keeps the data of that code out, for example the second buffer P | not true for the second P | Desk read. The second P stays: the thread-local block has 16,497 bytes, as in the PR build. The stack objects of the AMX page code do go: the stack frame of the attention function has 9,408 bytes, against 13,824 bytes in the PR build.
+| (c) So the build shows no decode perf loss on the AMD CPU | not true for the build with return false. True, within the limit of 0.85 %, for build l | Runs. Build o: −1.40 % (first copy) and −1.07 % (second copy) against the reference, both “loss”. Build l: −0.22 %, “stable”. Build l holds one P.
+| (d) One package serves both CPUs and the CPU check runs at run time, so the AMX code cannot be left out for the AMD CPU | the two facts are right, the conclusion is true in part | Desk read. The package must hold the AMX kernel functions as long as the Intel CPU uses them. The loss does not follow from that: build b (the PR with one shared P) keeps the AMX page code, and it gave −0.12 % against the reference (passes 501 to 504).
+The code of the two patches. Green rows (+) are added, red rows (-) are removed. A line number is the one of the changed file, or of the file of the PR commit for a removed row. The labels at the right edge are notes of this report. The comment lines that start with “BISECT BUILD” are part of the patches [Ref12].
+G1 · Build o · patches/gate-return-false.patch · the complete patch on the PR commit · h/tron/kernels/amx_attn_iface.hpp · 3 lines added (1 of them code), 1 removed
+157static_assert(Q_PACK_ELEMS_2048 == 2048, "the constant's name states its value");
+158
+159constexpr bool shape_ok(size_t model_head_size, size_t model_kv_mul) noexcept {
+160- return model_head_size == HEAD_SIZE_128 && group_heads_ok(model_kv_mul);the gate line of the PR (block 1)
+160+ // BISECT BUILD of PR 5022, never merged, for the AMD CPU only: jhan's test of 2026-12-04. The shape half of the
+161+ // gate refuses every shape, so no attention kernel gets the AMX branch (not Muse Glimmer, not llama).
+162+ return false;the new body: the gate accepts no model shape
+163}
+164
+165// The scalar half of the gate: pack_q_group_128x4 takes `const bf16*` and
+G2 · Build l · patches/no-16-head-instantiations.patch · the complete patch on the PR commit, applied together with G1 · src/tron/kernels/amx_attn.cpp · 2 comment lines added, 5 lines removed
+242}
+243
+244// Keep these instantiations in sync with group_heads_ok() in amx_attn_iface.hpp.
+245+// BISECT BUILD of PR 5022, never merged, for the AMD CPU only: the three instantiations for 16 heads are taken
+246+// out. It builds only together with patches/gate-return-false.patch, which leaves the kernels without a caller.
+247template void pack_q_group_128x4<GROUP_HEADS_4>(const bf16*, bf16*) noexcept;
+246-template void pack_q_group_128x4<GROUP_HEADS_16>(const bf16*, bf16*) noexcept;taken out: the pack kernel for 16 heads
+248template void qk_rowmajor_128x4<GROUP_HEADS_4>(
+249 const_k_row_major_plane_view, const bf16*, float*, size_t) noexcept;
+249-template void qk_rowmajor_128x4<GROUP_HEADS_16>(taken out: the QK kernel for 16 heads
+250- const_k_row_major_plane_view, const bf16*, float*, size_t) noexcept;
+250template void weights_times_v_128x4<GROUP_HEADS_4>(
+251 const_v_vnni_plane_view, const float*, size_t, float*) noexcept;
+253-template void weights_times_v_128x4<GROUP_HEADS_16>(taken out: the PV kernel for 16 heads, the function of the second P
+254- const_v_vnni_plane_view, const float*, size_t, float*) noexcept;
+252
+253} // namespace tron::amx_attn_h128g4
+G1 changes 1 code line. The body of shape_ok becomes return false. The task text quotes the gate line in the test form of section K (K2). The patch replaces the code form of the PR. Both forms give the same build (build j, section I).
+G2 takes out the three explicit instantiations for 16 heads (5 lines). It adds comment lines only. As its comment says, it builds only together with G1.
+What the compiled builds hold. The desk read was done on 2026-12-04 from 06:52 to 07:41 UTC, before any run. A second AI agent measured its numbers again with other commands. Of the 70 claims of that agent, 65 are confirmed, 4 were not checked, and 1 count was corrected. This report does not use that count. No conclusion changed [Ref12]. Sizes are bytes. “AMX functions” are the functions of the namespace tron::amx_attn_h128g4.
+| Letter | Build | Thread-local block | Buffers P: count, and start in the thread-local block | AMX kernel functions: count, and bytes together | Calls to the AMX kernel functions | Attention function of Muse Glimmer: stack frame | Its instructions | Calls of AMX functions in it
+| C | Commit before PR 5022 (the reference) | 14,449 | 1 (at byte 5,696) | 3 (6,031 bytes) | 3 calls each, from the attention function of llama-3.1-8b. | 9,408 | 1,771 | 0
+| D | PR 5022 | 16,497 | 2 (at the bytes 5,696 and 7,744) | 6 (16,877 bytes) | For 4 heads: 3 calls each, from the attention function of llama-3.1-8b. For 16 heads: 3 calls each, from the attention function of Muse Glimmer. | 13,824 | 2,316 | 6
+| g | PR without the gate line | 16,497 | 2 (at the bytes 5,696 and 7,744) | 6 (16,877 bytes) | For 4 heads: 3 calls each, from the attention function of llama-3.1-8b. For 16 heads: 0 calls. | 9,408 | 1,771 | 0
+| o | PR with return false | 16,497 | 2 (at the bytes 5,696 and 7,744) | 6 (16,877 bytes) | 0 calls for all 6 | 9,408 | 1,771 | 0
+| l | As build o, without the 16-head instantiations | 14,449 | 1 (at byte 5,696) | 3 (6,005 bytes) | 0 calls for all 3 | 9,408 | 1,771 | 0
+Build o holds both buffers P. Its thread-local block has 16,497 bytes, the size of the PR build. Its list of thread-local symbols equals the list of build g in every name, size and position.
+The attention function of Muse Glimmer in build o holds no AMX page code. It has 0 calls of AMX functions and a stack frame of 9,408 bytes. Its 1,771 instructions equal those of build g one by one, with jump targets and addresses relative to the instruction pointer masked.
+The 6 AMX kernel functions stay in build o (16,877 bytes together). Nothing refers to them: 0 calls, 0 jumps, 0 stored addresses and 0 relocation entries (notes in the build that tell the loader where to write an address).
+Build l holds one P and the 3 kernel functions for 4 heads (6,005 bytes together). Nothing calls them. Its thread-local block has 14,449 bytes. Every thread-local symbol has the position that it has in the build of the commit before the PR. No symbol of build l names a function that is compiled for 16 heads. Its attention function of Muse Glimmer equals the one of the reference build in all 1,771 instructions.
+Why the second P stays in build o [Ref12] [Ref4]:
+The second P belongs to the 16-head compiled function of the PV kernel weights_times_v_128x4. The explicit instantiation at the lines 253 to 254 of amx_attn.cpp makes the compiler emit that function, with or without a caller (K7 in section K).
+Each compiled function has its own P.
+Neither the template nor the explicit instantiation uses shape_ok. So return false in shape_ok does not reach them.
+The link step removes nothing. The linker option --gc-sections removes sections that nothing refers to. The build file build.ninja of build o holds this option 0 times.
+The tron build files have the macros gc_sections() and lto() for this option and for link-time optimization. A comment of the tron source at src/CMakeLists.txt, lines 170 to 172, says that these macros do nothing at present.
+Not shown: whether the linker of the tron builds (lld 19) would remove the second P with that option. The link step of the nightly build (all models) was not read.
+What return false does remove:
+The AMX page code, its run-time check and its stack objects, in the attention functions of both models of the build. The attention function of the second model, llama-3.1-8b, has 9,528 bytes in build o, against 12,962 bytes in the PR build. Its stack frame has 2,432 against 10,752 bytes, and it holds 0 against 6 calls of AMX functions.
+One source line with a call of available() (the check whether the CPU has AMX) stays, in the constructor of the attention state. This line does not depend on shape_ok. Build o holds 6 calls of available(), all from the compiled copies of this constructor. The PR build holds 12 calls: 6 of them are in the attention functions.
+The stack place. The rule of the place (section A) gave the place of each build from its sizes. The README holds these predictions, written at 16:05 UTC, before the runs. A sampler run then measured the place. Places are bytes modulo 4,096: stack pointer, score array, query-vector copies [Ref1].
+| Letter | Build | Predicted before the run | Measured in the sampler run | Sampler run | The same place as build
+| o | PR with return false in the gate function | 3,456, 4,032, 512 | 3,456, 4,032, 512 | G__o__p9601 of 2026-12-04, 21,582 samples | g
+| p | Second copy of build o | 3,456, 4,032, 512 | not measured: a copy of build o | none | o
+| l | As build o, without the three explicit instantiations for 16 heads | 1,408, 1,984, 2,560 | 1,408, 1,984, 2,560 | G__l__p9602 of 2026-12-04, 22,161 samples | C
+| g | PR without the gate line (revert build of 2026-12-03) | 3,456, 4,032, 512 | 3,456, 4,032, 512 | G__g__p9401 of 2026-12-03, 21,864 samples | o
+| C | Commit before PR 5022 (the reference) | 1,408, 1,984, 2,560 | 1,408, 1,984, 2,560 | G__C__p9001 of 2026-12-02, 21,709 samples | l
+Build o sits at the place of build g (score array at byte 4,032). Build l sits at the place of build C (byte 1,984). Both measured places equal the predictions.
+In both sampler runs 100.0 % of the samples of each engine show this one stack pointer offset (rounded to 0.1 %). The exact count of the samples at another offset was not computed for these two runs (section H).
+The result. Decode perf of each build in tokens per second, one value per pass, sorted by the mean [Ref1]:
+| Letter | Build | Score array at byte | Pass 601 | Pass 602 | Pass 603 | Pass 604 | Mean
+| C | Commit before PR 5022 (the reference) | 1,984 | 79.61 | 79.54 | 79.64 | 79.52 | 79.58
+| l | As build o, without the three explicit instantiations for 16 heads | 1,984 | 79.35 | 79.40 | 79.36 | 79.49 | 79.40
+| p | Second copy of build o | 4,032 | 78.68 | 78.68 | 78.90 | 78.63 | 78.72
+| g | PR without the gate line (revert build of 2026-12-03) | 4,032 | 78.21 | 78.77 | 78.84 | 78.68 | 78.63
+| o | PR with return false in the gate function | 4,032 | 78.53 | 78.51 | 78.53 | 78.28 | 78.46
+| D | PR 5022 | 512 | 77.33 | 77.25 | 77.35 | 77.45 | 77.34
+The 14 pairs of the read-out. A value is the change of decode perf from the first build to the second, in percent of the first. The predictions are those that the README fixed at 16:05 UTC, before the runs. “Against 0” says where the whole interval lies: below 0 (shows a loss), above 0 (shows a gain), or around 0 (contains 0). Here a predicted range is compared with the exact mean, as the README does for this test. The earlier tables of this section compare after rounding to 0.1 %. By that method the pair p → l would count as held.
+| Pair | What is compared | Prediction, fixed before the runs | Mean | 97.5 % interval | Per pass, in percent | Verdict of the rule | Against 0 | Prediction held
+| C → D | reference → PR 5022 | "loss", −2.4 to −3.4 % | −2.81 % | −3.09 to −2.52 | −2.87 −2.88 −2.88 −2.60 | “loss” | shows a loss | yes
+| C → g | reference → PR without the gate line | mean −0.9 to −2.0 %, whole interval below 0, "loss" or "open" | −1.19 % | −1.98 to −0.40 | −1.75 −0.96 −1.00 −1.05 | “open” | shows a loss | yes
+| C → o | reference → build o (a pair of the reading rule) | mean −0.9 to −2.0 %, whole interval below 0, "loss" or "open" | −1.40 % | −1.64 to −1.17 | −1.35 −1.30 −1.40 −1.56 | “loss”, both directions | shows a loss | yes
+| C → p | reference → second copy of build o (a pair of the reading rule) | mean −0.9 to −2.0 %, whole interval below 0, "loss" or "open" | −1.07 % | −1.28 to −0.87 | −1.16 −1.08 −0.94 −1.11 | “loss”, both directions | shows a loss | yes
+| C → l | reference → build l | inside ±0.85 %, "stable" in both directions | −0.22 % | −0.52 to +0.08 | −0.32 −0.17 −0.35 −0.04 | “stable”, both directions | contains 0 | yes
+| g → o | PR without the gate line → build o | mean inside ±0.9 % | −0.21 % | −1.09 to +0.67 | +0.41 −0.34 −0.40 −0.51 | “open”, both directions | contains 0 | yes
+| g → p | PR without the gate line → second copy of build o | mean inside ±0.9 % | +0.12 % | −0.57 to +0.81 | +0.60 −0.13 +0.07 −0.07 | “stable”, both directions | contains 0 | yes
+| o → p | build o → its second copy | mean inside ±0.9 % | +0.33 % | +0.02 to +0.64 | +0.19 +0.22 +0.47 +0.45 | “stable”, both directions | shows a gain | yes
+| o → l | build o → build l | +0.9 to +2.0 % | +1.20 % | +0.71 to +1.69 | +1.04 +1.14 +1.06 +1.54 | “no loss of the nightly size” | shows a gain | yes
+| p → l | second copy of build o → build l | +0.9 to +2.0 % | +0.86 % | +0.43 to +1.30 | +0.85 +0.92 +0.59 +1.09 | “no loss of the nightly size” | shows a gain | no: the mean lies 0.04 points below the range
+| D → g | PR 5022 → PR without the gate line | +0.6 to +1.6 % | +1.66 % | +0.86 to +2.46 | +1.15 +1.98 +1.93 +1.60 | “no loss of the nightly size” | shows a gain | no: the mean lies 0.06 points above the range
+| D → o | PR 5022 → build o | +0.6 to +1.6 % | +1.45 % | +0.92 to +1.97 | +1.56 +1.63 +1.52 +1.07 | “no loss of the nightly size” | shows a gain | yes
+| D → p | PR 5022 → second copy of build o | +0.6 to +1.6 % | +1.78 % | +1.37 to +2.19 | +1.76 +1.85 +2.00 +1.53 | “no loss of the nightly size” | shows a gain | no: the mean lies 0.18 points above the range
+| D → l | PR 5022 → build l | +2.4 to +3.6 % | +2.66 % | +2.48 to +2.84 | +2.62 +2.79 +2.60 +2.63 | “no loss of the nightly size” | shows a gain | yes
+11 of the 14 predictions held. The 3 others missed their range by 0.04 to 0.18 percentage points (p → l, D → g, D → p). None of them is a pair of the reading rule.
+mean paired difference97.5 % intervallimit of the verdict: 0.85 %extra run, not asked for
+~ −4 ~ −3 ~ −2 ~ −1 ~ 0 ~ +1 ~ +2 ~ change of decode perf in percent (to the left: slower) ~ Test of 2026-12-04 · passes 601 to 604 · return false in the gate function (○ extra: build l, not asked for)
+C → D · PR 5022: −2.81 % (97.5 % interval −3.09 to −2.52), 4 passes, verdict "loss"
+~ C → D · PR 5022 ~ −2.81 % ~ −3.09 to −2.52 ~ loss
+C → g · PR without the gate line: −1.19 % (97.5 % interval −1.98 to −0.40), 4 passes, verdict "open"
+~ C → g · PR without the gate line ~ −1.19 % ~ −1.98 to −0.40 ~ partial loss
+C → o · PR with return false, first copy: −1.40 % (97.5 % interval −1.64 to −1.17), 4 passes, verdict "loss"
+~ C → o · PR with return false, first copy ~ −1.40 % ~ −1.64 to −1.17 ~ loss
+C → p · PR with return false, second copy: −1.07 % (97.5 % interval −1.28 to −0.87), 4 passes, verdict "loss"
+~ C → p · PR with return false, second copy ~ −1.07 % ~ −1.28 to −0.87 ~ loss
+C → l · return false, no 16-head instantiations: −0.22 % (97.5 % interval −0.52 to +0.08), 4 passes, verdict "stable"
+~ C → l · return false, no 16-head instantiations ~ −0.22 % ~ −0.52 to +0.08 ~ stable
+g → o · PR without the gate line → PR with return false: −0.21 % (97.5 % interval −1.09 to +0.67), 4 passes, verdict "open"
+~ g → o · PR without the gate line → PR with return false ~ −0.21 % ~ −1.09 to +0.67 ~ open
+o → p · first copy → second copy of one build: +0.33 % (97.5 % interval +0.02 to +0.64), 4 passes, verdict "stable"
+~ o → p · first copy → second copy of one build ~ +0.33 % ~ +0.02 to +0.64 ~ stable
+o → l · return false → also no 16-head instantiations: +1.20 % (97.5 % interval +0.71 to +1.69), 4 passes, verdict "no loss of the nightly size"
+~ o → l · return false → also no 16-head instantiations ~ +1.20 % ~ +0.71 to +1.69 ~ no loss
+Figure 8. The build with return false loses decode perf in both copies (rows C → o and C → p), and the build that also leaves out the 16-head instantiations stays inside the limit (row C → l). The figure shows 8 of the 14 pairs of the passes 601 to 604 [Ref1]. A pair with two limit lines is judged in both directions. The row o → l is judged for a loss only, so its word is “no loss”. Its whole interval lies above 0.
+The reading by the rule that was fixed before the runs [Ref4]:
+What jhan expected: no loss for build o. By the rule that is “stable” in both directions for the two pairs from the reference to the copies of build o.
+What the record predicted: a loss of 0.9 to 2.0 % for build o, with the whole interval below 0. The reason: the desk read showed that the second P stays. So build o has the thread-local block and the predicted stack place of build g.
+The three outcomes of the rule. Statement (c) holds when both pairs are “stable” in both directions. The prediction holds when both whole intervals lie below 0 and both means lie between −0.9 and −2.0 %. Every other result is “not decided”.
+The outcome: the prediction holds, and statement (c) does not hold for build o. The reference to build o gives −1.40 % (−1.64 to −1.17), and the reference to its second copy gives −1.07 % (−1.28 to −0.87). Both pairs are “loss”: the whole interval lies below −0.85 %. That is 50 % and 38 % of the loss of the whole PR in the same passes (−2.81 %).
+No more passes. Neither pair is “open”. So the rule gives no more passes, and the passes 605 to 608 did not run.
+Build o against the PR without the gate line. Build g to build o gives −0.21 % (−1.09 to +0.67), and build g to the second copy gives +0.12 % (−0.57 to +0.81). Both intervals contain 0. Both means are smaller than the 0.9 % by which copies of one build differ (section I).
+The two copies of build o differ by +0.33 % (+0.02 to +0.64), with the same sign in all 4 passes. This is the first pair of two copies of one build at this stack place.
+Both engines show the same result. Read apart for the two engines, the reference to build o gives −1.46 % and −1.35 %, to its second copy −1.12 % and −1.03 %, and to build l −0.19 % and −0.25 %.
+What build l shows, and what it cannot show:
+Its decode perf equals that of the reference within the limit. The reference to build l gives −0.22 % (−0.52 to +0.08), “stable” in both directions: the whole interval is inside ±0.85 %. The interval contains 0. All 4 passes are below 0, so the runs do not exclude a loss of up to 0.52 %.
+Build l is faster than build o: +1.20 % (+0.71 to +1.69) against the first copy and +0.86 % (+0.43 to +1.30) against the second copy. Both whole intervals lie above 0.
+It cannot separate the data in the build from the stack place. Build l differs from build o in three things at once: the three kernel functions for 16 heads, the second P, and the stack place that follows from the smaller thread-local block. These runs cannot say which of the three removes the loss.
+Two earlier tests of this search separate the stack place from the content of the build. The PR build, moved to the stack place of the reference by the C library setting, gave −0.05 % (−0.18 to +0.08) (pair C → W, passes 301 to 304). It holds both buffers P and all six kernel functions. The build of the commit before the PR, moved to the stack place of the builds g and o, gave −1.44 % (−1.77 to −1.12) (pair C → Q, passes 401 to 404). It holds one P and no code for 16 heads.
+What the test says on the understanding of jhan. The first step of his reasoning does not hold: return false alone does not take the second P out of the build. With the second P and the kernel functions for 16 heads out of the build (build l), the runs show no loss of 0.85 % or more.
+The machine during these runs [Ref1] [Ref12]:
+Load. The queue measured the machine for 5 seconds before and after every run (section J). Before the 24 counted runs at most 0.06 % of all CPUs were busy, and after them at most 0.06 %. The largest process of another user used 11.4 % of one CPU: tailscaled, the service of the Tailscale network, before the run of the reference build in pass 603. No sample shows a login of another user.
+Other work on the machine. Another AI agent session of jhan had used andoria-07 for short runs of its own test programs until 2026-12-04 06:02 UTC. jhan answered at 16:01 UTC: “please monitor the other session, after it is done, you can start”. The record file of that session has no tool call after 13:37 UTC, and no file of its work changed after 16:00 UTC.
+Check against that work. The run scripts check the load only before a run. So after the queue the tool collision-check.py compared the start and end times of the runs with every time stamp of the other work. Its output ends with “COLLISION-CHECK clean”.
+Memory node of the build files. The machine kept the files of the builds C and D in the memory of node 1 (96.2 % of their pages or more). It kept the files of the builds g, o, p and l in the memory of node 0 (at most 6 pages of one copy on node 1). The builds o, p and l share one node. So the node does not explain the difference between build l and build o. The pair from the reference to build l crosses the two nodes, and it is “stable”.
+The first counted run. The run of build g in pass 601 gave 78.21 tokens per second, and its other three runs gave 78.68 to 78.84. All 4 rounds of that run were lower than the same round of the other three runs. It was the first counted run of the queue. The cause is not known.
+After the runs. Section J gives the state of the machine before and after this queue.
+Limits of this test [Ref4]:
+One machine and one test. andoria-07, Muse Glimmer, 2 server processes, 8 users, prompt length 1024 tokens, as in the whole search.
+Build g ran as one copy. Its interval is wide: −1.19 % (−1.98 to −0.40), “open”. A difference between build g and build o below about 0.9 % cannot be read as an effect of the build.
+Code addresses differ outside the attention function of Muse Glimmer. Build o differs from build g in the attention function of llama-3.1-8b and in 5 helper functions that only build g has. Which of the moved functions run while Muse Glimmer decodes is not shown.
+One pair of two copies. The pair o → p is the first pair of two copies of one build at this stack place.
+Build l changes three things at once (list above).
+The desk read covers our builds (2 models). No nightly build (all models) was read or run in this test.
+The huge page files of another user. The account bcraig holds 4 huge page files on andoria-07. Their sizes were compared with the stored list before the start. jhan was not asked about this account for this queue.
+The builds o and l are test builds for the AMD CPU. They must not be used for a run with the model llama-3.1-8b. In these builds its attention function has no AMX branch, and its stack frame has 2,432 bytes against 10,752 bytes in the PR build. So its stack place differs, and a result would not compare with the other builds.
+Not answered: the AMD CPU against the Intel CPU. This test ran on the AMD machine only. It does not show why decode is slower at this stack place on the AMD CPU and not on the Intel CPU.
+Files: analysis-gateoff.json, places.json, load-gateoff.json, run records l2/G__<letter>__p601 to p604, sampler runs l2/G__o__p9601 and l2/G__l__p9602 [Ref1]. The evidence folder of the test and the two patches [Ref12]. Build records build-o.txt and build-l.txt, raw output of the comparisons kernel-pair-<pair>.txt [Ref9]. README, section “Test of jhan of 2026-12-04” [Ref4].

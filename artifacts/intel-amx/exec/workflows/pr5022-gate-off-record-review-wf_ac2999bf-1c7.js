@@ -1,0 +1,32 @@
+export const meta = {
+  name: 'pr5022-gate-off-record-review',
+  description: 'Review the new record section of the return-false test (facts against the evidence, and wording) while the queue runs',
+  phases: [{ title: 'Review', detail: 'facts and wording of the new README section' }],
+}
+const REC = '/home/jhan/workspace/intel-AMX/exec/pr5022-bisect-20261202'
+const RES = '/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202'
+const EV = RES + '/gate-off-20261204'
+const COMMON = `CONTEXT. You review a new section of an investigation record. Your output is data for the orchestrator.
+The record is ${REC}/README.md. The new section is "## Test of jhan of 2026-12-04: the gate set to \`return false\` (builds o and l, passes 601 to 604)" with its seven sub-sections "### Gate-off test: ...", and the 7 newest rows of the table under "## State" (from "2026-12-04 06:41" on). The file as it was before this section: ${EV}/README-before-gate-off.md.
+Words: tron = the inference program under test. rinzler = its production server. A build = one compiled rinzler. PR 5022 = the tron change that lets the AMX code (tile-matrix instructions of the Intel CPU) serve the model Muse Glimmer. The section reports a test that jhan asked for: the PR with "return false" in the gate function shape_ok (build o), plus an extra build l. A desk read of the two builds is done. A queue of timed runs on the AMD test machine andoria-07 is RUNNING NOW (started 2026-12-04 16:05:39 UTC).
+Evidence of the desk read: ${EV}/workflow-desk-result.json (keys desk, verify, source, design: the results of four agents, with the corrections of the verifier under verify.corrections), the folders ${EV}/desk, ${EV}/verify-desk, ${EV}/source, ${EV}/design-review, the build records ${RES}/build/build-o.txt and build-l.txt, the patches ${REC}/patches/gate-return-false.patch and no-16-head-instantiations.patch, the arms file ${REC}/arms/gate-off.arms, the spec ${REC}/specs/sp-gateoff.spec, the settings ${REC}/settings-andoria-07.sh.
+Rules: never use "cd" in a shell command (use absolute paths). No ssh and no login to any machine: a timed test runs, and nothing may disturb it. Do not read or list files under ${RES}/andoria-07 more than needed, and run no heavy command in a loop. Do not edit any file of the record. Write scratch files only under ${EV}/record-review. Post nothing, publish nothing. The predictions and the reading rule of the section were written before the runs and must not be changed in content: report a fault in them as a finding, with the exact text, and the orchestrator decides.`
+const REVIEW = {
+  type: 'object',
+  properties: {
+    findings: { type: 'array', items: { type: 'object', properties: { severity: { type: 'string', enum: ['must fix', 'should fix', 'note'] }, where: { type: 'string' }, text: { type: 'string' }, problem: { type: 'string' }, evidence: { type: 'string' }, fix: { type: 'string' } }, required: ['severity', 'where', 'problem', 'fix'] } },
+    checked: { type: 'string' },
+    verdict: { type: 'string' },
+  },
+  required: ['findings', 'checked', 'verdict'],
+}
+phase('Review')
+const out = await parallel([
+  () => agent(`${COMMON}
+
+YOUR TASK: review of FACTS. Check every sentence, table cell and State row of the new section that states a fact or a number against its source: the evidence files, the build records, the patches, the two builds themselves (${'/home/jhan/workspace/ai-runs/pr5022-bisect-20261202-stage/unpacked'}/swdbuild.o-67a380d9 and swdbuild.l-67a380d9, each /opt/positron/bin/rinzler; run a heavy command such as nm or readelf on a build one at a time), the tron source at the PR commit 67a380d9c0 (read only: git -C /home/jhan/workspace/tron show 67a380d9c0:<path>), and the earlier sections of the same README for the cited earlier results (for example C to g -1.63 %, C to T -1.21 %, C to Q -1.44 %, C to n +0.10 %, D to g +1.08 %, C to W -0.05 %, the predicted places of the arms g, T, Q, C, n). Check that the corrections of the verifier were used (for example: the count of thread-local symbols; "equal in all 1,771 instructions" holds for o against g and l against n with every constant kept; the direction of "N bytes off modulo 64"). Check the table "desk read of the builds" row by row: the rows of the arms C, D and g come from earlier evidence (${RES}/asm-check-20261203/summary.md and summary.json): do they hold? Check the clock times of the State rows against file times and logs (build-o.log, build-l.log, the times in workflow-desk-result.json), and that no row claims a thing that no file shows. Check that the read-out command in the section is consistent with the pair table (14 pairs, 6 of them two-sided) and with the options of ${REC}/analyze.py. Check that the section does not say or imply that the question "why is the place slow on the AMD CPU and not on the Intel CPU" is answered. Report each wrong, too strong or unsupported statement with the corrected text.`, { label: 'review:facts', phase: 'Review', schema: REVIEW }),
+  () => agent(`${COMMON}
+
+YOUR TASK: review of the WORDING of the new section and of the 7 new State rows, in Check mode of the plain-english rules of your instructions (read /home/jhan/.claude/skills/plain-english/SKILL.md first, with the part of Rule 1 on labels of the project records and on verbs without an object). Check every sentence, table head, table cell and row: idioms and uncommon words, two claims in one sentence, long sentences, terms that are not defined at first use in this section or in the word list of the README (section "Words used here" at the top: read it), numbers without a unit, labels of the record used as plain words (arm letters, "cell G", "the pairs of the rule", "stable", "open"), and sentences that a reader who knows C++ but not this project could not follow. Read the section also as jhan would: does it answer his three statements clearly, and is the difference between what jhan expects and what the orchestrator predicts stated fairly and without a downgrading word? Is "arm l" always marked as a lower-case L where it could be misread? Report each violation with the exact phrase, the rule number and the corrected text. Do not propose a change of the content of a prediction or of the reading rule: only of its wording, and mark such a finding with "wording of a prediction".`, { label: 'review:wording', phase: 'Review', schema: REVIEW }),
+])
+return { facts: out[0], wording: out[1] }

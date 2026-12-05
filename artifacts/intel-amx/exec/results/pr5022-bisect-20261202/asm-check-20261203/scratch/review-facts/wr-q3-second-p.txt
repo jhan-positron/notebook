@@ -1,0 +1,360 @@
+### FINDING ANSWER
+"Second P" is the second copy of the thread-local buffer P (2,048 bytes): the copy that belongs to the 16-head version of the function weights_times_v_128x4. P is declared once, at line 198 of src/tron/kernels/amx_attn.cpp, inside that function, and PR 5022 did not change that line. The lines 251 to 254 are not declarations: they are two explicit instantiation definitions, and each one makes the compiler compile the function template for one head count (4, then 16). C++ gives every compiled version of a function template its own copy of a static or thread_local local variable, so two compiled functions hold two buffers P. Measured: build C (commit before the PR) has 1 function (706 bytes) and 1 P, and build D (PR 5022) has 2 functions (680 and 1,269 bytes) and 2 P symbols of 2,048 bytes each, at the offsets 5,696 and 7,744 of the thread-local block. The thread-local block (program header PT_TLS) grows from 14,449 to 16,497 bytes, which is exactly 2,048 bytes. The explicit instantiation for 16 heads alone creates the second P: build g (PR without the gate line) has 0 calls of the 16-head function, and it still holds both P and 16,497 bytes. Build b (one shared buffer) has both functions, 1 buffer and 14,449 bytes, and build T (a plain second buffer on the commit before the PR) has 1 function, 2 buffers and 16,497 bytes. No number of the record was contradicted.
+
+### CLAIMS
+[0] {
+ "claim": "P is one source line inside the function weights_times_v_128x4. It is line 198 at the PR commit and line 232 at the commit before, with the same text. Its size is 16 x 64 x 2 bytes = 2,048 bytes.",
+ "evidence": "PR commit: \"198\t  alignas(64) thread_local uint16_t P[TILE_ROWS_16][PAGE_TOKENS_64] = {};\". Commit before: \"232\t  alignas(64) thread_local uint16_t P[TILE_ROWS_16][PAGE_TOKENS_64] = {};\". Header: \"inline constexpr size_t TILE_ROWS_16 = 16;\", \"inline constexpr size_t PAGE_TOKENS_64 = 64;\". Symbol size in every build: \"size 2048 bytes\".",
+ "kind": "read from source",
+ "command": "git -C /home/jhan/workspace/tron show 67a380d9c0:src/tron/kernels/amx_attn.cpp | cat -n | sed -n '176,256p' ; git -C /home/jhan/workspace/tron show 1a7e0b637e:src/tron/kernels/amx_attn.cpp | cat -n | sed -n '212,278p'",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/step1-source.txt"
+}
+[1] {
+ "claim": "PR 5022 made the function a template with the parameter group_heads. Before the PR it was a plain function with a loop over GROUP_HEADS_4.",
+ "evidence": "PR commit lines 183 to 185: \"template <size_t group_heads>\", \"  requires(group_heads_ok(group_heads))\", \"void weights_times_v_128x4(const_v_vnni_plane_view v_page,\"; line 199 \"for (size_t q = 0; q < group_heads; q++) {\". Commit before, line 218: \"void weights_times_v_128x4(\" with no template head; line 233 \"for (size_t q = 0; q < GROUP_HEADS_4; q++) {\".",
+ "kind": "read from source",
+ "command": "git -C /home/jhan/workspace/tron show 1a7e0b637e:src/tron/kernels/amx_attn.cpp | grep -n \"weights_times_v_128x4\\|thread_local\\|^template\\|requires\"",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/step1-source-before.txt"
+}
+[2] {
+ "claim": "The lines 251 to 254 are two explicit instantiation definitions of the function template (for the arguments 4 and 16). They are not declarations of a new function. The mark is the word \"template\" with no angle brackets after it, no \"extern\" in front, and a name with explicit template arguments. The lines 245 to 250 are the same construct for the two other kernels (6 explicit instantiations in all).",
+ "evidence": "\"244\t// Keep these instantiations in sync with group_heads_ok() in amx_attn_iface.hpp.\" ... \"251\ttemplate void weights_times_v_128x4<GROUP_HEADS_4>(\" \"252\t    const_v_vnni_plane_view, const float*, size_t, float*) noexcept;\" \"253\ttemplate void weights_times_v_128x4<GROUP_HEADS_16>(\" \"254\t    const_v_vnni_plane_view, const float*, size_t, float*) noexcept;\". The header of the PR names them itself, lines 148 to 149: \"A new size also needs its explicit instantiations at the end of amx_attn.cpp\". C++ draft [temp.explicit] paragraph 2: \"There are two forms of explicit instantiation: an explicit instantiation definition and an explicit instantiation declaration. An explicit instantiation declaration begins with the extern keyword.\"",
+ "kind": "read from source",
+ "command": "git -C /home/jhan/workspace/tron show 67a380d9c0:src/tron/kernels/amx_attn.cpp | cat -n | sed -n '176,256p'",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/step1-source.txt"
+}
+[3] {
+ "claim": "The real declaration of the template is in the header h/tron/kernels/amx_attn_iface.hpp, lines 251 to 256, and it has no body. The body is in amx_attn.cpp only (lines 183 to 242). So a caller in another source file cannot compile the function. Only the explicit instantiations in amx_attn.cpp create the compiled functions. The body is kept in that one file, because it is the only source file that is compiled with the AMX compiler flags.",
+ "evidence": "Header lines 251 to 256: \"template <size_t group_heads>\" \"  requires(group_heads_ok(group_heads))\" \"void weights_times_v_128x4(const_v_vnni_plane_view v_page,\" ... \"    float* o) noexcept;\". src/tron/CMakeLists.txt lines 210 to 212: \"The kernel bodies live in one isolated translation unit that alone receives the -mamx-* flags; the rest of the tree sees only headers without AMX intrinsics\". amx_attn.cpp lines 2 to 3: \"The ONLY translation unit compiled with -mamx-tile/-mamx-bf16.\" The only product caller: \"h/tron/models/self_attention.hpp:1792:      amx_attn_h128g4::weights_times_v_128x4<operation_kv_mul>(\". C++ draft [temp.explicit] paragraph 7: \"for an explicit instantiation definition, the definition of a function template ... shall be present in every translation unit in which it is explicitly instantiated.\"",
+ "kind": "read from source",
+ "command": "git -C /home/jhan/workspace/tron show 67a380d9c0:h/tron/kernels/amx_attn_iface.hpp | cat -n | sed -n '180,262p' ; git -C /home/jhan/workspace/tron grep -n weights_times_v_128x4 67a380d9c0 -- . ; git -C /home/jhan/workspace/tron show 67a380d9c0:src/tron/CMakeLists.txt | cat -n | sed -n '197,221p'",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/step1-why-in-cpp.txt"
+}
+[4] {
+ "claim": "The PR author wrote the rule into the code: the two copies of P are intended. The 4-head function relies on rows 4 to 15 of its own P staying zero.",
+ "evidence": "amx_attn.cpp at 67a380d9c0, lines 195 to 197: \"// A function template's thread_local exists once per instantiation, so a\" \"// 4-head call never sees a 16-head call's rows. Note [Tile stores write 16\" \"// rows] relies on that for its zero-row claim.\"",
+ "kind": "read from source",
+ "command": "git -C /home/jhan/workspace/tron show 67a380d9c0:src/tron/kernels/amx_attn.cpp | cat -n | sed -n '176,256p'",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/step1-source.txt"
+}
+[5] {
+ "claim": "The thread-local block (PT_TLS memory size) is 14,449 bytes in the builds C, S, b, n and 16,497 bytes in the builds D, T, U, g, h, f, m. The difference is 2,048 bytes, the size of one P. All 11 values equal the values of the record (README lines 626 to 641).",
+ "evidence": "readelf -lW TLS lines: build C \"TLS 0x2db7d00 0x0000000002db9d00 0x0000000002db9d00 0x0001a8 0x003871 R 0x40\" (0x3871 = 14,449); build D \"TLS 0x2dbe580 0x0000000002dc0580 0x0000000002dc0580 0x0001a8 0x004071 R 0x40\" (0x4071 = 16,497). \"CHECK build D: PT_TLS memory bytes 16497, minus build C 14449 = +2048 bytes; bytes of the listed buffers 4096, minus build C 2048 = +2048 bytes\". The same CHECK line gives +2048 for T, U, g, h, f, m and +0 for S, b, n. Section .tbss: 14,001 bytes in C, 16,049 bytes in D; section .tdata: 424 bytes in both.",
+ "kind": "measured",
+ "command": "python3 /home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/tls_p_table.py C=<build C> D=<build D> S=... T=... U=... g=... b=... n=... h=... f=... m=...   (the script runs \"readelf -lW <build>\" once per build and reads the symbol table with struct, as tls_read.py of the record does)",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/step2-tls-table.txt"
+}
+[6] {
+ "claim": "Build D holds two thread-local symbols P, one per compiled function: the P of the 4-head function at offset 5,696 of the block and the P of the 16-head function at offset 7,744. Each has 2,048 bytes. Build C holds one P at offset 5,696.",
+ "evidence": "Build D: \"TLS symbol: offset 5696 (0x1640), size 2048 bytes, binding WEAK, thread pointer -10816 (-0x2a40)\" with the name \"_ZZN4tron15amx_attn_h128g421weights_times_v_128x4ILm4EQclL_ZNS0_14group_heads_okEmET_EEEvNS_11v_vnni_viewIKNS_4bf16ELm64ELm128EEEPKfmPfE1P\"; \"TLS symbol: offset 7744 (0x1e40), size 2048 bytes, binding WEAK, thread pointer -8768 (-0x2240)\" with the same name but \"ILm16E\". Build C: \"TLS symbol: offset 5696 (0x1640), size 2048 bytes, binding LOCAL, thread pointer -8768 (-0x2240)\", c++filt: \"tron::amx_attn_h128g4::weights_times_v_128x4(tron::v_vnni_view<tron::bf16 const, 64ul, 128ul>, float const*, unsigned long, float*)::P\".",
+ "kind": "measured",
+ "command": "python3 .../q3-second-p/tls_p_table.py C=<build C> D=<build D> ...",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/step2-tls-table.txt"
+}
+[7] {
+ "claim": "GNU c++filt 2.38 cannot demangle the two names of build D, because they hold the requires clause of the template (the part \"QclL_ZNS0_14group_heads_okEmET_E\"). Read by hand: ILm4E = template argument 4, ILm16E = template argument 16, E1P = the local variable P. With the requires part cut out, c++filt gives the expected names.",
+ "evidence": "\"in : _ZZN4tron15amx_attn_h128g421weights_times_v_128x4ILm16EEEvNS_11v_vnni_viewIKNS_4bf16ELm64ELm128EEEPKfmPfE1P\" \"out: tron::amx_attn_h128g4::weights_times_v_128x4<16ul>(tron::v_vnni_view<tron::bf16 const, 64ul, 128ul>, float const*, unsigned long, float*)::P\"; the same for 4: \"...weights_times_v_128x4<4ul>(...)::P\"; the requires part: \"out: tron::amx_attn_h128g4::group_heads_ok(unsigned long)\".",
+ "kind": "measured",
+ "command": "echo <name> | c++filt   (names as in the symbol table, and with the part QclL_ZNS0_14group_heads_okEmET_E cut out by hand)",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/step2-names.txt"
+}
+[8] {
+ "claim": "Build D holds two compiled functions weights_times_v_128x4: 4 heads at 0x1a4d900 (680 bytes, 121 instructions) and 16 heads at 0x1a4dbb0 (1,269 bytes, 206 instructions). Each takes the address of its own P from the thread pointer (the fs register). The two offsets differ by 0x800 = 2,048 bytes, and they match the two TLS symbols (5,696 - 16,512 = -10,816; 7,744 - 16,512 = -8,768; 16,512 = 16,497 rounded up to the alignment 64).",
+ "evidence": "4 heads: \"1a4d917:  mov rax,QWORD PTR fs:0x0\" \"1a4d920:  lea rax,[rax-0x2a40]\" (= -10,816 bytes), then \"vmovaps ZMMWORD PTR [rax],zmm0\". 16 heads: \"1a4dbc7:  mov rax,QWORD PTR fs:0x0\" \"1a4dbd0:  lea rax,[rax-0x2240]\" (= -8,768 bytes). Each function has 1 read of fs, no call and no jump out of its range.",
+ "kind": "measured",
+ "command": "python3 .../q3-second-p/disasm_fn.py D-pv-4heads <build D> 1a4d900 2a8 <OUT> ; python3 .../q3-second-p/disasm_fn.py D-pv-16heads <build D> 1a4dbb0 4f5 <OUT>   (objdump -d --no-show-raw-insn -M intel --start-address=0x1a4d900 --stop-address=0x1a4dba8 ; --start-address=0x1a4dbb0 --stop-address=0x1a4e0a5)",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/step3-functions.txt"
+}
+[9] {
+ "claim": "Build C holds one compiled function weights_times_v_128x4 at 0x1a47320 (706 bytes, 120 instructions) and it uses one P at thread pointer - 8,768 bytes (5,696 - 14,464).",
+ "evidence": "\"1a47337:  data16 data16 data16 mov rax,QWORD PTR fs:0x0\" ... \"1a47350:  vmovaps ZMMWORD PTR [rax-0x2240],zmm0\"; 8 stores from -0x2240 to -0x2080 (4 rows of 128 bytes). Symbol: \"function: address 0x1a47320, size 706 bytes (0x2c2), binding GLOBAL\".",
+ "kind": "measured",
+ "command": "python3 .../q3-second-p/disasm_fn.py C-pv <build C> 1a47320 2c2 <OUT>",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/step3-functions.txt"
+}
+[10] {
+ "claim": "Detail of the layout: the linker put the P of the 16-head function at the thread-pointer offset that the single P of build C has (-8,768 bytes). The P of the 4-head function lies 2,048 bytes lower (-10,816 bytes). So \"second\" is right by the offset in the block (7,744 after 5,696) and by the source logic (the 16-head copy is the new one). It does not say which address is new.",
+ "evidence": "Build C: \"offset 5696 ... thread pointer -8768 (-0x2240)\". Build D: P for 4 heads \"offset 5696 ... thread pointer -10816 (-0x2a40)\", P for 16 heads \"offset 7744 ... thread pointer -8768 (-0x2240)\".",
+ "kind": "measured",
+ "command": "python3 .../q3-second-p/tls_p_table.py ...",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/step2-tls-table.txt"
+}
+[11] {
+ "claim": "The explicit instantiation for 16 heads (lines 253 to 254) creates the second P. The call is not needed and the gate line is not needed. Build g (PR 5022 without the gate line) has no direct call of the 16-head function in its whole code section, and its attention function of Muse Glimmer calls no AMX function. Build g still holds the 16-head function (1,269 bytes), both P and a block of 16,497 bytes.",
+ "evidence": "Build g: \"kernel at 0x1a51280, 1269 bytes, 16 heads: direct calls or jumps to its start address: 0\"; \"kernel at 0x1a50fd0, 680 bytes, 4 heads: direct calls or jumps to its start address: 3\" (the 3 llama attention functions). Attention function of Muse Glimmer in build g (0x19355c0, 1,771 instructions): \"calls with weights_times_v_128x4 in the target: 0\", \"calls with amx_attn_h128g4 in the target: 0\". Build g TLS: 2 symbols at 5,696 and 7,744, \"CHECK build g: PT_TLS memory bytes 16497, minus build C 14449 = +2048 bytes\". The functions of build g use the offsets -0x2a40 (4 heads) and -0x2240 (16 heads).",
+ "kind": "measured",
+ "command": "python3 .../q3-second-p/call_sites.py C=... D=... S=... T=... U=... g=... b=... n=...   (byte search of .text for e8/e9 + 32-bit distance to the kernel address) ; objdump -d --no-show-raw-insn -M intel --start-address=0x19355c0 --stop-address=0x1937d47 <build g>",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/step4-call-sites.txt"
+}
+[12] {
+ "claim": "In build D the gate line adds the call: each of the 3 attention functions of Muse Glimmer calls the 16-head function once. The 4-head function is called by the 3 attention functions of llama-3.1-8b.",
+ "evidence": "Build D: \"kernel at 0x1a4dbb0, 1269 bytes, 16 heads: direct calls or jumps to its start address: 3\", for example \"call at 0x1933898, inside the function at 0x1931040 (+0x2858 of 13181 bytes): ... holds: Muse_Glimmer, tp4_min512_tensor, 16apply_page_rangeI\". Range listing: \"1933898:\tcall   1a4dbb0 <_ZN4tron15amx_attn_h128g421weights_times_v_128x4ILm16E...>\"; \"calls with amx_attn_h128g4 in the target: 6\".",
+ "kind": "measured",
+ "command": "python3 .../q3-second-p/call_sites.py ... ; objdump -d --no-show-raw-insn -M intel --start-address=0x1931040 --stop-address=0x19343bd <build D>",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/step4-attention-calls.txt"
+}
+[13] {
+ "claim": "Build b (PR 5022 with one shared buffer) holds both compiled functions (706 and 1,367 bytes) and one buffer (pv_weights_one_buffer, 2,048 bytes at offset 5,696). Its block has 14,449 bytes. Both functions use the same thread-pointer offset. So two compiled functions alone do not enlarge the block. Only the buffer per function does. Build n (b without the gate line) gives the same sizes.",
+ "evidence": "Build b: \"TLS symbol: offset 5696 (0x1640), size 2048 bytes, binding LOCAL, thread pointer -8768 (-0x2240)\", \"c++filt:  tron::amx_attn_h128g4::pv_weights_one_buffer\"; \"function: address 0x1a540c0, size 706 bytes\", \"function: address 0x1a54390, size 1367 bytes\"; both listings: \"vmovaps ZMMWORD PTR [rax-0x2240],zmm0\" as first store; \"CHECK build b: PT_TLS memory bytes 14449, minus build C 14449 = +0 bytes\". The 16-head function of build b stores 32 rows of 64 bytes from -0x2240 to -0x1a80 (16 rows of 128 bytes).",
+ "kind": "measured",
+ "command": "python3 .../q3-second-p/disasm_fn.py b-pv-4heads <build b> 1a540c0 2c2 <OUT> ; python3 .../q3-second-p/disasm_fn.py b-pv-16heads <build b> 1a54390 557 <OUT>",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/step4-functions-g-b-T.txt"
+}
+[14] {
+ "claim": "Build T (commit before the PR plus patches/second-tls-buffer.patch) holds one compiled function (713 bytes) and two buffers in it: P at offset 5,696 and P_second at offset 7,744, 2,048 bytes each. Its block has 16,497 bytes. So the test build has the same block size and the same two buffer offsets as the PR build, without a template. Build U (both patches) has the same buffers.",
+ "evidence": "Build T: \"TLS symbol: offset 5696 ... thread pointer -10816 (-0x2a40)\" c++filt \"...weights_times_v_128x4(...)::P\"; \"TLS symbol: offset 7744 ... thread pointer -8768 (-0x2240)\" c++filt \"...weights_times_v_128x4(...)::P_second\". Listing: \"lea rcx,[rax-0x2240]\" (the address of P_second, taken by the empty assembler statement) and \"vmovaps ZMMWORD PTR [rax-0x2a40],zmm0\" (the stores go to P). \"CHECK build T: PT_TLS memory bytes 16497, minus build C 14449 = +2048 bytes\".",
+ "kind": "measured",
+ "command": "python3 .../q3-second-p/disasm_fn.py T-pv <build T> 1a4eaa0 2c9 <OUT>",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/step4-functions-g-b-T.txt"
+}
+[15] {
+ "claim": "The gate line alone does not change the thread-local block. Build S (commit before the PR plus the gate line) has 14,449 bytes and one P, although the 3 attention functions of Muse Glimmer call the kernel there.",
+ "evidence": "Build S: \"CHECK build S: PT_TLS memory bytes 14449, minus build C 14449 = +0 bytes\"; \"kernel at 0x1a51c50, 706 bytes, not a template instance: direct calls or jumps to its start address: 6\" (3 with Muse_Glimmer, 3 with 3llm).",
+ "kind": "measured",
+ "command": "python3 .../q3-second-p/call_sites.py ... S=<build S> ...",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/step4-call-sites.txt"
+}
+[16] {
+ "claim": "C++ rules: (1) a statement \"template <declaration>\" without \"extern\" is an explicit instantiation definition; (2) each function compiled from a function template has its own copy of a static local variable; (3) thread_local on a variable inside a function implies static, so rule 2 covers P; (4) such a variable also exists once per thread.",
+ "evidence": "[temp.explicit] 13.9.3 paragraph 2: \"There are two forms of explicit instantiation: an explicit instantiation definition and an explicit instantiation declaration. An explicit instantiation declaration begins with the extern keyword.\" [temp.fct.spec.general] 13.10.1 paragraph 2: \"Each function template specialization instantiated from a template has its own copy of any static variable\". [dcl.stc] 9.2.2 paragraph 3: \"When thread_local is applied to a variable of block scope the storage-class-specifier static is implied if no other storage-class-specifier appears in the decl-specifier-seq.\" [basic.stc.thread] 6.8.6.3 paragraph 1: \"There is a distinct object or reference per thread, and use of the declared name refers to the entity associated with the current thread.\" The sentences came through the WebFetch tool in pieces of at most about 125 characters.",
+ "kind": "external source",
+ "command": "WebFetch of https://eel.is/c++draft/temp.explicit , /temp.fct.spec , /temp.fct.spec.general , /temp.spec.general , /dcl.stc , /basic.stc.thread (2026-12-03, between 23:08 and 23:11 UTC)",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/step5-cxx-rules.txt"
+}
+[17] {
+ "claim": "A small example with the same structure (header with the declaration, one source file with the body, a thread_local P of 2,048 bytes) shows the rule with g++ 11.4.0 of this machine. One explicit instantiation gives a block of 2,048 bytes. Two give 4,096 bytes, also when the 16-head function has no caller. A call without the explicit instantiation fails at link time. Two functions that share one buffer give 2,048 bytes. This is not the tron tool chain (clang 19.1.7 with lld).",
+ "evidence": "Variant A (one instance): \"TLS 0x002d80 ... 0x000000 0x000800 R 0x40\". Variant B (two instances, the 16-head one has no caller): \"... 0x001000 R 0x40\" with the symbols \"_ZZ6kernelILm16EEvPKfPfE1P\" and \"_ZZ6kernelILm4EEvPKfPfE1P\", 2,048 bytes each. Variant D (call of the 16-head instance, no explicit instantiation): \"link: FAILED ... undefined reference to `void kernel<16ul>(float const*, float*)'\". Variant E (shared buffer): \"0x000800\". Variant F (no explicit instantiation, no call): no kernel function and no TLS line.",
+ "kind": "measured",
+ "command": "bash /home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/toy/run-toy.sh /home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/toy",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/toy/toy-result.txt"
+}
+[18] {
+ "claim": "Why the larger block matters (from the record only, not measured again): every thread gets the thread-local block at the top of its stack, so a block that is 2,048 bytes larger moves every stack frame of the thread 2,048 bytes down. For the attention function of Muse Glimmer the score array then starts at byte 4,032 of a memory page in place of byte 1,984 (builds C and T), and the record measured -1.21 % decode perf for the second buffer alone.",
+ "evidence": "README line 42 to 43: \"TLS block: thread-local storage, a memory block that every thread gets at the top of its stack. Its size is a property of the build (program header PT_TLS).\" Lines 162 to 164: \"Rule for the stack pointer inside the kernel ...: stack pointer offset = (64 - TLS rounded up to 64 - (setting - 512) - frame) modulo 4,096. Array offset = (stack pointer offset + frame byte) modulo 4,096.\" Lines 253 and 255: \"| C | commit before PR 5022 | 1,408 (measured 22:32 UTC) | 1,984 | 2,560 |\", \"| T | plus a second thread-local buffer | 3,456 | 4,032 | 512 |\". Line 872: \"The second buffer alone gives -1.21 % over 8 passes\". Lines 878 to 881: \"Neither change acts through instructions that run. ... The second buffer makes the TLS block 2,048 bytes larger.\"",
+ "kind": "read from record",
+ "command": "grep -n \"^- TLS block\\|^Rule for the stack pointer\\|^stack pointer offset = \\|...\" /home/jhan/workspace/intel-AMX/exec/pr5022-bisect-20261202/README.md",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/step6-readme-lines.txt"
+}
+[19] {
+ "claim": "The page note comes from line 422 of the page generator. Its second number is the block size of build T (the test build), not of build D. Both are 16,497 bytes, so the number is right for the PR build too.",
+ "evidence": "gen_page.py line 422: \"i4 + 2: \\\"second <code>P</code>: thread-local block %s → %s bytes\\\" % (n(PL[\\\"C\\\"][\\\"tls\\\"]), n(PL[\\\"T\\\"][\\\"tls\\\"]))\"; line 421: \"i4: \\\"<code>P</code> for 4 heads\\\"\". Measured: build T 16,497 bytes, build D 16,497 bytes.",
+ "kind": "read from source",
+ "command": "grep -n \"second P\\|second <code>P</code>\\|instantiat\" /home/jhan/workspace/intel-AMX/muse-glimmer/pr5022-bisect/gen_page.py",
+ "file": "/home/jhan/workspace/intel-AMX/muse-glimmer/pr5022-bisect/gen_page.py"
+}
+[20] {
+ "claim": "Hypothesis: PR 5022 without the lines 253 to 254 would not link, because the attention function of Muse Glimmer calls the 16-head function and no source file would compile it. Build g without these lines would link and would have one P and a block of 14,449 bytes. The measurement that confirms or rejects it: one tron build of each of these two sources, read with tls_p_table.py.",
+ "evidence": "Support, not proof: build g holds the 16-head function with 0 callers (step4-call-sites.txt); the small example fails to link in variant D and gives a block of 2,048 bytes in variant A (toy-result.txt). No tron build of this kind exists.",
+ "kind": "hypothesis",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q3-second-p/toy/toy-result.txt"
+}
+
+### GAPS
+[0] No tron build without the explicit instantiation for 16 heads exists. Measurement that would resolve it: build the source of build g with the lines 253 to 254 of amx_attn.cpp removed, then read PT_TLS and the TLS symbols with tls_p_table.py (expected by the hypothesis: 1 buffer P, 14,449 bytes).
+[1] The search for calls of the kernel is a byte search of the code section (e8 or e9 plus a 32-bit distance), not a disassembly. It cannot find a call through a pointer. Measurement that would resolve it: a full disassembly of the build, or a breakpoint on the 16-head function in a run. The source shows one product caller only (self_attention.hpp line 1792, a direct call).
+[2] The call search ran on the builds C, D, S, T, U, g, b, n. It did not run on the builds h, f, m. Their block sizes, buffer symbols and function symbols are measured (16,497 bytes, 2 buffers, functions of 680 and 1,269 bytes). Measurement: call_sites.py on these three builds.
+[3] The C++ standard sentences came through the WebFetch tool, which lets a small model quote the page in pieces of at most about 125 characters. A wording slip is possible. [stmt.dcl], which the task names, was not fetched; it is not needed for the count of the copies. Measurement: read https://eel.is/c++draft/temp.explicit, /temp.fct.spec.general, /dcl.stc and /stmt.dcl directly.
+[4] Why the larger thread-local block moves the stack data is taken from the record only (README lines 42 to 43 and 162 to 164). I did not measure a stack address. Measurement: the sampler run of the record (stack pointer of the worker threads) on the builds C and T.
+[5] The small example was compiled with g++ 11.4.0 and GNU ld 2.38, not with the tron tool chain (clang 19.1.7 and lld 19 by build/build-g.txt). The claim about tron rests on the tron builds. Insufficient data on whether clang 19 with other link options (for example removal of unused sections) would drop an uncalled 16-head function and its P. Measurement: the link command of rinzler from the ninja log, or the build of the first gap.
+[6] The live artifact page was not read. I read the local generator gen_page.py and the local pr5022-bisect.html (both written 2026-12-02 23:48 PST). The phrase that jhan quotes is produced by line 422 of the generator.
+[7] Housekeeping, no measurement needed: the folder q3-second-p/toy still holds the object files and 5 small programs of the example (221 KB in all). I tried to delete them and a safety check of the tool blocked the command. They are left in place and are harmless.
+
+### PAGE TEXT ISSUES
+[0] Figure 2, note at line 253. Now: "second P: thread-local block 14,449 -> 16,497 bytes". Unclear: the code line shows no P and looks like a function declaration, and the note does not say what the line does. Proposed (54 characters): "compiles it for 16 heads, with its own P: +2,048 bytes".
+[1] Figure 2 and section K7, note at line 251. Now: "P for 4 heads". Unclear for the same reason. Proposed (57 characters): "explicit instantiation: compiles the function for 4 heads".
+[2] Section K7, note at line 253. Now: "P for 16 heads: the second buffer". Proposed: the same text as in Figure 2, "compiles it for 16 heads, with its own P: +2,048 bytes".
+[3] Figure 2 and section K7, note at line 198. Now: "buffer P: 16 x 64 x 2 bytes = 2,048 bytes". Proposed addition, so that the reader sees the link to the lines 251 to 254: "buffer P: 2,048 bytes, one per compiled function" (48 characters).
+[4] Figure 2 caption. Now: "Second buffer: the function is now a template with two instantiations, so its buffer P exists twice." It does not say which lines are the instantiations or what "second P" is. Proposed: "Second buffer: the lines 251 to 254 are explicit instantiations: each one makes the compiler compile the function for one head count, and each compiled function has its own buffer P (line 198). \"Second P\" is the P of the 16-head function, and it makes the thread-local block of the build 2,048 bytes larger (14,449 to 16,497 bytes)."
+[5] Word list ("Words used here"). The page uses "explicit instantiations" in section C and "instantiation" in the Template entry, and defines neither precisely. Proposed new entry: "Explicit instantiation: a C++ statement such as `template void f<16>(...);`, with the word `template` and no angle brackets after it. It is not a declaration of a new function. It tells the compiler to compile the function template `f` for the argument 16 in this source file. PR 5022 needs these statements. The body of the template is in amx_attn.cpp only, so no other source file can compile the function."
+[6] Word list, entry Template. Now: "The compiler makes one compiled function (an instantiation) for each parameter value, here one for 4 and one for 16 query heads." Proposed: "Template: a C++ function pattern with a parameter, here the number of query heads. The compiler makes one compiled function (an instantiation) for each value that the code asks for. The lines 251 to 254 of amx_attn.cpp ask for 4 and for 16. Each compiled function has its own copy of a thread-local variable that is declared inside it."
+[7] Labels "Second thread-local buffer (2 code lines)" and "+ second buffer - 2 code lines" (chart and tables), and README line 7. The 2 code lines are the lines of the test patch second-tls-buffer.patch (P_second and the assembler statement). In PR 5022 no line of P changed: the second P comes from the template head (lines 183 to 184) together with the explicit instantiation for 16 heads (lines 253 to 254). Proposed: "Second thread-local buffer (test build: 2 code lines; in the PR: the template head and the explicit instantiation for 16 heads)".
+[8] Section K, paragraph "Change 2". Now: "PR 5022 makes weights_times_v_128x4 a template and instantiates it for 4 and for 16 heads." Proposed: "PR 5022 makes weights_times_v_128x4 a template (lines 183 to 184). The lines 251 to 254 are explicit instantiations: they make the compiler compile it for 4 and for 16 heads. Build g shows that these lines alone create the second P: it has no call of the 16-head function, and it holds both buffers (16,497 bytes)."
+[9] Record README lines 56 to 58 (not edited by me). Now: "PR 5022 made the function a template for 4 and 16 heads, so the buffer exists twice." Correct, and it does not name the lines that compile the two functions. Proposed addition: "The explicit instantiations at the lines 251 to 254 compile the function twice."
+
+### TABLES
+**Table 1. Thread-local block and the buffers of the PV kernel (weights_times_v_128x4) in 11 builds.** Source: step2-tls-table.txt, step3-functions.txt, step4-functions-g-b-T.txt. Every buffer has 2,048 bytes. "tp" = offset from the thread pointer (the address in the fs register), in bytes.
+
+| Build | What it is | PT_TLS memory size (bytes) | Compiled kernel functions (bytes) | Buffers | Buffer: name, offset in the block, tp offset |
+|---|---|---|---|---|---|
+| C | commit before the PR (reference) | 14,449 | 1: 706 | 1 | P at 5,696 (tp -8,768) |
+| S | C + gate line | 14,449 | 1: 706 | 1 | P at 5,696 (tp -8,768) |
+| T | C + plain second buffer | 16,497 | 1: 713 | 2 | P at 5,696 (tp -10,816); P_second at 7,744 (tp -8,768) |
+| U | C + both patches | 16,497 | 1: 713 | 2 | as build T |
+| D | PR 5022 | 16,497 | 2: 680 (4 heads), 1,269 (16 heads) | 2 | P of 4 heads at 5,696 (tp -10,816); P of 16 heads at 7,744 (tp -8,768) |
+| g | PR without the gate line | 16,497 | 2: 680, 1,269 | 2 | as build D |
+| b | PR with one shared buffer | 14,449 | 2: 706, 1,367 | 1 | pv_weights_one_buffer at 5,696 (tp -8,768) |
+| n | PR without the gate line, one shared buffer | 14,449 | 2: 706, 1,367 | 1 | as build b |
+| h | PR without block 3 | 16,497 | 2: 680, 1,269 | 2 | as build D |
+| f | PR without block 4 | 16,497 | 2: 680, 1,269 | 2 | as build D |
+| m | PR without block 5 | 16,497 | 2: 680, 1,269 | 2 | as build D |
+
+Check: 16,497 - 14,449 = 2,048 bytes = 16 x 64 x 2 bytes = size of one P = 7,744 - 5,696 = 0x2a40 - 0x2240.
+
+**Table 2. Who calls the kernel (direct calls found in the code section).** Source: step4-call-sites.txt, step4-attention-calls.txt.
+
+| Build | Kernel | Direct calls | Callers |
+|---|---|---|---|
+| C | the one function | 3 | 3 attention functions of llama-3.1-8b |
+| S | the one function | 6 | 3 of Muse Glimmer, 3 of llama-3.1-8b |
+| T | the one function | 3 | 3 of llama-3.1-8b |
+| U | the one function | 6 | 3 of Muse Glimmer, 3 of llama-3.1-8b |
+| D | 4 heads / 16 heads | 3 / 3 | llama-3.1-8b / Muse Glimmer |
+| g | 4 heads / 16 heads | 3 / 0 | llama-3.1-8b / none |
+| b | 4 heads / 16 heads | 3 / 3 | llama-3.1-8b / Muse Glimmer |
+| n | 4 heads / 16 heads | 3 / 0 | llama-3.1-8b / none |
+
+**Table 3. The small example (g++ 11.4.0, not the tron tool chain).** Source: toy/toy-result.txt.
+
+| Variant | Explicit instantiations | Calls | Link | Buffers P | PT_TLS memory size (bytes) |
+|---|---|---|---|---|---|
+| A | 4 | 4 | ok | 1 | 2,048 |
+| B | 4 and 16 | 4 | ok | 2 | 4,096 |
+| C | 4 and 16 | 4 and 16 | ok | 2 | 4,096 |
+| D | 4 | 4 and 16 | fails: undefined reference to kernel<16ul> | - | - |
+| E | 4 and 16, one shared buffer | 4 and 16 | ok | 1 | 2,048 |
+| F | none | none | ok | 0 | no TLS block |
+
+### VERDICTS
+[0] {
+ "claim": "P is one source line inside the function weights_times_v_128x4: line 198 at the PR commit, line 232 at the commit before, same text, 16 x 64 x 2 bytes = 2,048 bytes. PR 5022 did not change the line.",
+ "verdict": "confirmed",
+ "how_checked": "git -C /home/jhan/workspace/tron show 67a380d9c0:src/tron/kernels/amx_attn.cpp | awk (lines 170-256) gives '198  alignas(64) thread_local uint16_t P[TILE_ROWS_16][PAGE_TOKENS_64] = {};'. The same command on 1a7e0b637e gives the same text at line 232. git diff 1a7e0b637e 67a380d9c0 on the file shows the line as a context line (leading blank, no + or -). Header: 'inline constexpr size_t TILE_ROWS_16 = 16;' (line 129), 'PAGE_TOKENS_64 = 64;' (line 133). My ELF reader gives size 2048 for the symbol in all 11 builds. Files v1-source-pr.txt, v1-source-before.txt, v1-header-callers.txt."
+}
+[1] {
+ "claim": "PR 5022 made the function a template with the parameter group_heads; before it was a plain function with a loop over GROUP_HEADS_4.",
+ "verdict": "confirmed",
+ "how_checked": "Same git show outputs: PR commit lines 183-185 'template <size_t group_heads>' / 'requires(group_heads_ok(group_heads))' / 'void weights_times_v_128x4(const_v_vnni_plane_view v_page,', line 199 'for (size_t q = 0; q < group_heads; q++)'. Commit before: line 218 'void weights_times_v_128x4(' with no template head, line 233 'q < GROUP_HEADS_4'. grep of the whole file at the commit before shows no line that starts with 'template'."
+}
+[2] {
+ "claim": "The lines 251 to 254 are two explicit instantiation definitions of the function template (arguments 4 and 16); with the lines 245 to 250 there are 6 in all.",
+ "verdict": "confirmed",
+ "how_checked": "git show of the PR commit, lines 244-254: 6 statements that start with 'template void' and have no 'extern' (245, 246, 247-248, 249-250, 251-252, 253-254). Raw page text of https://eel.is/c++draft/temp.explicit (curl, then tags removed by my script v_draft_text.py), paragraph 2: 'explicit-instantiation: extern(opt) template declaration. There are two forms of explicit instantiation: an explicit instantiation definition and an explicit instantiation declaration. An explicit instantiation declaration begins with the extern keyword.' File v5-cxx-rules.txt."
+}
+[3] {
+ "claim": "Sentence of the answer: 'The lines 251 to 254 are not declarations: they are two explicit instantiation definitions'.",
+ "verdict": "partly wrong",
+ "how_checked": "curl of https://eel.is/c++draft/dcl.pre, grammar text: 'special-declaration : explicit-instantiation explicit-specialization export-declaration'. So the C++ grammar files an explicit instantiation under the declarations. The claim list of the first agent has the exact form ('They are not declarations of a new function'); the answer text dropped the words 'of a new function'. File v1-why-in-cpp.txt.",
+ "correction": "Write: 'The lines 251 to 254 do not declare a new function. They are two explicit instantiation definitions.' jhan's word 'declaration' is right for the grammar. What matters is the effect: each statement makes the compiler emit the code of the template for one head count."
+}
+[4] {
+ "claim": "The header declares the template without a body (amx_attn_iface.hpp lines 251 to 256). The body is in amx_attn.cpp only, so only the explicit instantiations there create the compiled functions. The body is in that file because it is the only source file compiled with the AMX flags.",
+ "verdict": "confirmed",
+ "how_checked": "git show 67a380d9c0:h/tron/kernels/amx_attn_iface.hpp lines 251-256 end in 'float* o) noexcept;' (no body). git grep -n weights_times_v_128x4 67a380d9c0 -- . : in amx_attn.cpp the name stands at 185 (definition), 251 and 253 only (plus 2 comment lines), so the file holds no call that could instantiate it. One product caller: self_attention.hpp:1792 'weights_times_v_128x4<operation_kv_mul>('. src/tron/CMakeLists.txt lines 210-212 'The kernel bodies live in one isolated translation unit that alone receives the -mamx-* flags'; amx_attn.cpp lines 2-3 'The ONLY translation unit compiled with -mamx-tile/-mamx-bf16.' [temp.explicit] paragraph 7 read from the raw page: '... shall be present in every translation unit in which it is explicitly instantiated.' Files v1-header-callers.txt, v1-why-in-cpp.txt."
+}
+[5] {
+ "claim": "The PR source states the rule itself (lines 195 to 197): one thread_local per instantiation, and the zero-row note relies on it.",
+ "verdict": "confirmed",
+ "how_checked": "git show of the PR commit: '195 // A function template's thread_local exists once per instantiation, so a' / '196 // 4-head call never sees a 16-head call's rows. Note [Tile stores write 16' / '197 // rows] relies on that for its zero-row claim.' File v1-source-pr.txt."
+}
+[6] {
+ "claim": "PT_TLS memory size: 14,449 bytes in the builds C, S, b, n and 16,497 bytes in the builds D, T, U, g, h, f, m. Difference 2,048 bytes. All 11 values equal the record.",
+ "verdict": "confirmed",
+ "how_checked": "My own ELF reader v_elf.py (python struct on the program headers and section headers, no readelf, no nm, no tool of the record) on all 11 builds: C 14449, D 16497, S 14449, T 16497, U 16497, g 16497, b 14449, n 14449, h 16497, f 16497, m 16497; .tbss 14001 or 16049 bytes, .tdata 424 bytes in all. Record read directly: README lines 626-641 and andoria-07/places.json field 'tls' give the same 11 values. sha256 of build g equals the value in build/build-g.txt (c73d6bac...). Files v2-elf-table.txt, v6-readme-lines.txt, v6-record-json.txt, v2-sha256.txt."
+}
+[7] {
+ "claim": "Build D holds two thread-local symbols P of 2,048 bytes, at the block offsets 5,696 (4 heads) and 7,744 (16 heads). Build C holds one P at 5,696.",
+ "verdict": "confirmed",
+ "how_checked": "v_elf.py reads every symbol of type TLS in .symtab. Build D: offset 5696 size 2048 WEAK '..weights_times_v_128x4ILm4EQclL_ZNS0_14group_heads_okEmET_EEE..E1P' and offset 7744 size 2048 WEAK '..ILm16E..E1P'. Build C: offset 5696 size 2048 LOCAL '..weights_times_v_128x4ENS_11v_vnni_view..E1P', and the file symbol before it in the symbol table is amx_attn.cpp (v_layout.py). Files v2-elf-table.txt, v4-layout.txt."
+}
+[8] {
+ "claim": "The growth of the thread-local block by 2,048 bytes is the second P (not another variable).",
+ "verdict": "confirmed",
+ "how_checked": "The first agent compared only the listed buffers. I compared the complete TLS symbol lists (v_tls_diff.py on the v2-elf-*.json files). C to D: 92 to 93 symbols, sum of sizes 14,282 to 16,330 bytes (+2,048). Only in C: the P of the plain function. Only in D: the two P. One more name differs, a Rust symbol of 16 bytes whose name ends in another hash (same size in both). 57 symbols with the same name and size move by exactly +2,048 bytes; the lowest of them sits at offset 7,744 in build C. The same result for T, U, g, h, f, m; S, b, n show no moved symbol. File v2-tls-symbol-diff.txt."
+}
+[9] {
+ "claim": "GNU c++filt 2.38 cannot demangle the two names of build D (requires clause in the name). ILm4E = 4, ILm16E = 16, E1P = local variable P.",
+ "verdict": "confirmed",
+ "how_checked": "echo <name> | c++filt (GNU Binutils 2.38): both names of build D come back unchanged. With the part QclL_ZNS0_14group_heads_okEmET_E cut out: 'tron::amx_attn_h128g4::weights_times_v_128x4<4ul>(...)::P' and '...<16ul>(...)::P'. File v2-cxxfilt.txt."
+}
+[10] {
+ "claim": "Build D holds two compiled functions: 4 heads at 0x1a4d900 (680 bytes, 121 instructions) and 16 heads at 0x1a4dbb0 (1,269 bytes, 206 instructions). Each takes its own P from the fs register: offsets -0x2a40 (-10,816) and -0x2240 (-8,768), 2,048 bytes apart, equal to symbol offset minus 16,512.",
+ "verdict": "confirmed",
+ "how_checked": "v_fn.py: function symbols from my ELF reader, then objdump -d -M intel on the two address ranges only, plus a search of the raw function bytes without objdump. 4 heads: 121 instructions, '1a4d917: mov rax,QWORD PTR fs:0x0', '1a4d920: lea rax,[rax-0x2a40]', raw bytes hold the 32-bit value -10816 once and -8768 never. 16 heads: 206 instructions, '1a4dbc7: mov rax,QWORD PTR fs:0x0', '1a4dbd0: lea rax,[rax-0x2240]', raw bytes hold -8768 once and -10816 never; 32 stores 'vmovaps ZMMWORD PTR [rax+..]' from +0 to +0x7c0. No call and no jump out of the range in either. 5696-16512=-10816, 7744-16512=-8768. Files v3-functions-C-D.txt, v3-D-pv-0.asm, v3-D-pv-1.asm."
+}
+[11] {
+ "claim": "Build C holds one compiled function at 0x1a47320 (706 bytes, 120 instructions) that uses one P at thread pointer -8,768 bytes.",
+ "verdict": "confirmed",
+ "how_checked": "v_fn.py on build C: 120 instructions, '1a47337: data16 data16 data16 mov rax,QWORD PTR fs:0x0', 8 stores from [rax-0x2240] to [rax-0x2080] and one 'lea rcx,[rax-0x2240]'. 5696-14464=-8768. File v3-functions-C-D.txt, v3-C-pv-0.asm."
+}
+[12] {
+ "claim": "Layout detail: the P of the 16-head function has the thread-pointer offset of the single P of build C (-8,768); the P of the 4-head function lies 2,048 bytes lower (-10,816).",
+ "verdict": "confirmed",
+ "how_checked": "v2-elf-table.txt: C 'offset 5696 ... tp offset -8768'; D 'offset 5696 ... tp offset -10816' (4 heads) and 'offset 7744 ... tp offset -8768' (16 heads). The symbol diff shows why: all 57 symbols behind the buffers keep their distance to the thread pointer, and the P at 5,696 and everything before it moves 2,048 bytes away from it."
+}
+[13] {
+ "claim": "The explicit instantiation for 16 heads creates the second P; the call and the gate line are not needed. Build g has no call of the 16-head function, its attention function of Muse Glimmer calls no AMX function, and it holds the 16-head function (1,269 bytes), both P and 16,497 bytes.",
+ "verdict": "confirmed",
+ "how_checked": "Stronger search than the first agent's (v_refs.py, numpy): every 32-bit relative reference in all 4 executable sections, every 8-byte address value in 22 data sections, every relocation addend in .rela.dyn and .rela.plt. Build g, 16-head function 0x1a51280: 0, 0, 0. 4-head function: 3 calls, all from llama attention functions. objdump of the attention function of Muse Glimmer in build g (0x19355c0 to 0x1937d47): 1771 instructions, 36 calls, 0 with amx_attn_h128g4 in the target, 0 indirect calls. build/build-g.diff has the same changed lines as patches/revert-1-gate-line.patch. Limit: 'creates' rests on build g plus the source (the body is in amx_attn.cpp only, where the name stands at lines 185, 251, 253). No tron build without the lines 253 to 254 exists, as the first agent says. Files v4-refs-all.txt, v4-g-attention.txt, v4-build-diffs.txt."
+}
+[14] {
+ "claim": "In build D each of the 3 attention functions of Muse Glimmer calls the 16-head function once; the 3 attention functions of llama-3.1-8b call the 4-head function.",
+ "verdict": "confirmed",
+ "how_checked": "v_refs.py on build D: 16-head function 0x1a4dbb0 has 3 references, all 'call', inside 0x117df30, 0x154c6e0 and 0x1931040 (+0x2858 of 13181 bytes each, names with Muse_Glimmer and 16apply_page_rangeI). 4-head function 0x1a4d900: 3 calls from functions with 3llmI in the name. I also ran the builds h, f, m, which the first agent left out: 3 and 3 in each. File v4-refs-all.txt."
+}
+[15] {
+ "claim": "Build b (one shared buffer) holds both compiled functions (706 and 1,367 bytes), one buffer pv_weights_one_buffer at 5,696 and a block of 14,449 bytes; both functions use the same offset. Build n gives the same sizes.",
+ "verdict": "confirmed",
+ "how_checked": "v_elf.py: build b PT_TLS 14449, one TLS symbol '_ZN4tron15amx_attn_h128g4L21pv_weights_one_bufferE' offset 5696 size 2048 LOCAL, functions 706 and 1367 bytes. v_fn.py: 4 heads 'vmovaps ZMMWORD PTR [rax-0x2240],zmm0' as first store (9 operands, -8768 to -8320), 16 heads 33 operands from -8768 to -6784 (-0x1a80). Build n: same sizes and offsets. build-b.diff equals patches/revert-2-second-buffer.patch in its changed lines. Files v2-elf-table.txt, v4-functions-others.txt."
+}
+[16] {
+ "claim": "Build T holds one compiled function (713 bytes) and two buffers, P at 5,696 and P_second at 7,744, 2,048 bytes each, block 16,497 bytes. Build U has the same buffers.",
+ "verdict": "confirmed",
+ "how_checked": "v_elf.py: build T PT_TLS 16497, TLS symbols '...E1P' at 5696 and '...E8P_second' at 7744, both LOCAL, 2048 bytes; function 713 bytes. v_fn.py: 'lea rcx,[rax-0x2240]' (P_second, 1 operand) and stores from [rax-0x2a40] (P, 9 operands). Build U: same. build-t.diff equals patches/second-tls-buffer.patch in its changed lines. Files v2-elf-table.txt, v4-functions-others.txt, v4-build-diffs.txt."
+}
+[17] {
+ "claim": "The gate line alone does not change the thread-local block: build S has 14,449 bytes and one P, with 6 calls of the kernel (3 from Muse Glimmer, 3 from llama).",
+ "verdict": "confirmed",
+ "how_checked": "v_elf.py: build S PT_TLS 14449, one P at 5696. v_tls_diff.py: build S against C, 0 moved symbols. v_refs.py: kernel 0x1a51c50 has 6 call references, 3 holders with Muse_Glimmer and 3 with 3llmI in the name. Files v2-elf-table.txt, v2-tls-symbol-diff.txt, v4-refs-all.txt."
+}
+[18] {
+ "claim": "C++ rules, with the quoted sentences of [temp.explicit] 13.9.3 paragraph 2, [temp.fct.spec.general] 13.10.1 paragraph 2, [dcl.stc] 9.2.2 paragraph 3 and [basic.stc.thread] 6.8.6.3 paragraph 1.",
+ "verdict": "confirmed",
+ "how_checked": "The first agent got the sentences in pieces through a small model. I downloaded the pages with curl and searched the plain text (v_draft_text.py). All four sentences stand there word for word, in the named paragraphs: 'Each function template specialization instantiated from a template has its own copy of any static variable.'; 'When thread_local is applied to a variable of block scope the storage-class-specifier static is implied if no other storage-class-specifier appears in the decl-specifier-seq.'; 'There is a distinct object or reference per thread, and use of the declared name refers to the entity associated with the current thread.' The numbers are those of the working draft of today, not of one published standard (tron sets CMAKE_CXX_STANDARD 23). Files v5-cxx-rules.txt, cxx-draft/*.html."
+}
+[19] {
+ "claim": "Small example with g++ 11.4.0: one explicit instantiation gives 2,048 bytes, two give 4,096 bytes also without a caller, a call without the explicit instantiation fails to link, one shared buffer gives 2,048 bytes.",
+ "verdict": "confirmed",
+ "how_checked": "I compiled nothing (rule of this task). I read the 5 stored programs as data with my own reader (v_toy_read.py): toy-A PT_TLS 2048 bytes with 1 P, toy-B and toy-C 4096 bytes with 2 P (_ZZ6kernelILm16EEvPKfPfE1P and ...ILm4E...), toy-E 2048 bytes with one_buffer, toy-F no PT_TLS. link-D.err: 'undefined reference to `void kernel<16ul>(float const*, float*)''. I read the three sources and run-toy.sh: they do what the claim says. So the stored programs match the claim; a second compile run was not done. File v5-toy-read.txt."
+}
+[20] {
+ "claim": "Why the larger block matters (record only): the block sits at the top of the stack of every thread, so 2,048 bytes more move the stack data; the score array starts at byte 4,032 in place of 1,984 (builds C and T); the second buffer alone gave -1.21 % decode perf.",
+ "verdict": "confirmed",
+ "how_checked": "README lines 42-43, 162-164, 872, 878-881 read with awk: text as quoted. Rule recomputed: (64-14464-3456-9408) mod 4096 = 1408 and (64-16512-3456-9408) mod 4096 = 3456; plus frame byte 576 gives 1984 and 4032. places.json: measured stack pointer offset 1408 (C) and 3456 (T, also g). analysis-second.json pair C_T: mean -1.2102, lo -1.4506, hi -0.9699, n 8. Files v6-readme-lines.txt, v6-record-json.txt, v7-text-lengths.txt.",
+ "correction": "Two details. The first agent cites the README lines 253 and 255, which are the table of predicted places; the measured rows are the lines 626 and 628. The measured offsets are positions inside a 4,096-byte page, where 2,048 bytes up and 2,048 bytes down look the same; the direction 'down' comes from the rule of the README, not from the measurement."
+}
+[21] {
+ "claim": "The page note comes from line 422 of gen_page.py; its second number is the block size of build T, which equals that of build D.",
+ "verdict": "confirmed",
+ "how_checked": "awk on gen_page.py lines 405-430: line 422 'i4 + 2: \"second <code>P</code>: thread-local block %s → %s bytes\" % (n(PL[\"C\"][\"tls\"]), n(PL[\"T\"][\"tls\"]))'. places.json: T 16497, D 16497. Text of the local pr5022-bisect.html: '253+template void weights_times_v_128x4<GROUP_HEADS_16>(second P: thread-local block 14,449 → 16,497 bytes'. File v7-gen-page.txt."
+}
+[22] {
+ "claim": "Hypothesis: PR 5022 without the lines 253 to 254 would not link; build g without them would link and hold one P and 14,449 bytes.",
+ "verdict": "not checkable",
+ "how_checked": "No such tron build exists and this task forbids a build. Support that I saw: build g holds the 16-head function with 0 references of any kind (v4-refs-all.txt), so the function and its P do not come from a caller. The first agent labels the statement as a hypothesis, which is right. Measurement that resolves it: the two tron builds that the first agent names."
+}
+[23] {
+ "claim": "The proposed page notes have 54, 57 and 48 characters; the quoted present texts of the page and of the README are as stated.",
+ "verdict": "confirmed",
+ "how_checked": "python len() on the three strings: 54, 57, 48. grep on gen_page.py: lines 421, 422, 1170, 1393, 2174, 2216 hold the quoted present texts; README line 7 holds '(2 code lines)'. Files v7-text-lengths.txt, v7-gen-page.txt."
+}
+[24] {
+ "claim": "No number of the record was contradicted.",
+ "verdict": "confirmed",
+ "how_checked": "All 11 PT_TLS sizes, the 1,771 instructions of the attention function of build g (my objdump count), the place values and the -1.21 % agree with README lines 626-641, 872, 879 and with places.json and analysis-second.json read directly."
+}
+
+### ANSWER SOUND: True
+### CORRECTED ANSWER
+"Second P" is the second copy of the thread-local buffer P (2,048 bytes): the copy that belongs to the 16-head version of the function weights_times_v_128x4. P is declared once, at line 198 of src/tron/kernels/amx_attn.cpp, inside that function, and PR 5022 did not change that line. The lines 251 to 254 do not declare a new function: they are two explicit instantiation definitions, and each one makes the compiler compile the function template for one head count (4, then 16). C++ gives every compiled version of a function template its own copy of a static or thread_local local variable, so two compiled functions hold two buffers P. Measured: build C (commit before the PR) has 1 function (706 bytes) and 1 P, and build D (PR 5022) has 2 functions (680 and 1,269 bytes) and 2 P symbols of 2,048 bytes each, at the offsets 5,696 and 7,744 bytes of the thread-local block. The thread-local block (program header PT_TLS) grows from 14,449 to 16,497 bytes, which is exactly 2,048 bytes, and the complete lists of thread-local symbols of the two builds differ in the P symbols only. The explicit instantiation for 16 heads creates the second P without any caller: build g (PR without the gate line) has 0 references to the 16-head function (no call, no jump, no stored address), and it still holds both P and 16,497 bytes. Build b (one shared buffer) has both functions, 1 buffer and 14,449 bytes, and build T (a plain second buffer on the commit before the PR) has 1 function, 2 buffers and 16,497 bytes. No number of the record was contradicted.
+
+### EXTRA FINDINGS
+[0] Thing the first agent did not look at: the complete list of thread-local symbols. It changes nothing and it closes a hole in the logic. Build C has 92 such symbols with 14,282 bytes in all, build D has 93 with 16,330 bytes. The only differences are the P symbols and one Rust symbol of 16 bytes with another name suffix. 57 symbols move by exactly 2,048 bytes, all of them behind the buffers. So the 2,048 bytes are the second P and nothing else, in all 7 builds with 16,497 bytes (v2-tls-symbol-diff.txt).
+[1] Two gaps of the first agent are closed. (1) His call search found direct calls only. I also searched every stored 8-byte address in 22 data sections and every relocation entry: 0 for the 16-head function in the builds g and n, and 0 in every build for every PV kernel, so no call through a pointer exists. (2) He did not search the builds h, f, m: each has 3 calls of the 16-head function from the 3 attention functions of Muse Glimmer and 3 calls of the 4-head function from llama (v4-refs-all.txt).
+[2] Wording for the answer to jhan: do not write that the lines 251 to 254 'are not declarations'. The C++ grammar lists explicit-instantiation under special-declaration ([dcl.pre]), so jhan's word is right for the grammar. The exact statement is: they do not declare a new function; they are explicit instantiation definitions, and their effect is that the compiler emits the code.
+[3] Of the 6 explicit instantiations (lines 245 to 254) only the one at the lines 253 to 254 adds thread-local data. The file holds one thread_local (line 198) and one static (line 106, inside the plain function available()). The symbol comparison confirms it: no other new thread-local symbol in build D.
+[4] Layout evidence that the 16-head function and both P come from the object of amx_attn.cpp: in the builds D and g the 6 template functions lie one after the other, directly before available(), detect_and_request (file symbol amx_attn.cpp), begin_region and end_region, and the two P lie at the place where build C has its single P with the file symbol amx_attn.cpp (v4-layout.txt). Insufficient data for a direct read of the object file amx_attn.cpp.o: my search of the build tree was refused by the permission system and I did not try another way. Measurement: nm on that object file in the tree swd-r1.
+[5] In build g three functions with Muse_Glimmer in the name still call amx_attn_h128g4::available(): the constructors of the model state (1,646 bytes each). The statement 'calls no AMX function' holds for the attention function, not for all Muse Glimmer code. It does not touch the answer.
+[6] The numbers 14,449 and 16,497 are those of our builds (2 models). The nightly builds (all models) grew from 17,809 to 19,921 bytes, which is 2,112 bytes, over the six commits of that range (README lines 189-190, 624-625). The second P explains 2,048 of them; the lines that I read do not say what the other 64 bytes are. A reader who compares the page note with a nightly build will see this difference.
+[7] The builds C and D were made on another build machine (folder names b35build) than the 9 other builds (swdbuild). The block sizes, buffer offsets and kernel sizes of build D equal those of the builds g, h, f, m, so this has no effect here. The table of the first agent does not say it.
+[8] The record is not silent about the instantiation lines: README line 136 says 'amx_attn.cpp 245-254 ... (6 explicit instantiations)' and line 134 says that P 'now exists once per head count'. The page says in its block section 'The second buffer is not a changed line'. So the proposed additions repeat facts that the record and the page hold in other places; the gap is in Figure 2 and in the word list only.
+[9] Not done: I did not read the live artifact page (the local page file of 407 KB holds the exact phrase that jhan quotes), and I did not compile the small example again. Work time 2026-12-03 23:18 to 23:29 UTC on the agent machine; no test machine used, nothing changed in the tron repository, the record or the patches.

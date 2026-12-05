@@ -1,0 +1,148 @@
+## code lines (not blank, not starting with //) of header at PR, by awk
+code 67 comment 17 blank 10 total 94
+## blocks.json block 3 entry and any part naming the header
+block 1 gate line added 7 removed 1 parts naming the header: []
+block 2 kernels as templates added 37 removed 13 parts naming the header: []
+block 3 transpose in a header added 69 removed 30 parts naming the header: [{'file': 'h/tron/kernels/amx_attn_transpose.hpp', 'old': '', 'new': '1-94', 'text': 'new file: `transpose_scores<group_heads>` and its helper `store_transposed_rows<lane>`'}]
+block 4 no zero fill added 2 removed 1 parts naming the header: []
+block 5 view in place of a copy added 5 removed 6 parts naming the header: []
+{
+ "id": 3,
+ "name": "transpose in a header",
+ "what": "The transpose of the scores moves from the kernel source file to a new header and serves 4 or 16 rows.",
+ "added": 69,
+ "removed": 30,
+ "parts": [
+  {
+   "file": "src/tron/kernels/amx_attn.cpp",
+   "old": "",
+   "new": "14",
+   "text": "include of the new header"
+  },
+  {
+   "file": "src/tron/kernels/amx_attn.cpp",
+   "old": "58-59",
+   "new": "",
+   "text": "constant `TILE_FP32S` with its check leaves the file (it moved to the new header)"
+  },
+  {
+   "file": "src/tron/kernels/amx_attn.cpp",
+   "old": "186-215",
+   "new": "180",
+   "text": "the transpose loop is replaced by one call of `transpose_scores<group_heads>`"
+  },
+  {
+   "file": "h/tron/kernels/amx_attn_transpose.hpp",
+   "old": "",
+   "new": "1-94",
+   "text": "new file: `transpose_scores<group_heads>` and its helper `store_transposed_rows<lane>`"
+  }
+ ]
+}
+per_file header: {'code_added': 67, 'code_removed': 0, 'other_added': 27, 'other_removed': 0}
+per_file amx_attn.cpp: {'code_added': 22, 'code_removed': 35, 'other_added': 11, 'other_removed': 20}
+## PR diff of amx_attn.cpp -U0
+diff --git a/src/tron/kernels/amx_attn.cpp b/src/tron/kernels/amx_attn.cpp
+index 9ee1dbaf2c..cecb2d6384 100644
+--- a/src/tron/kernels/amx_attn.cpp
++++ b/src/tron/kernels/amx_attn.cpp
+@@ -13,0 +14 @@
++#include "tron/kernels/amx_attn_transpose.hpp"
+@@ -34,4 +35 @@ namespace {
+-// The kernel shape (PAGE_TOKENS_64, HEAD_SIZE_128, GROUP_HEADS_4) and the tile
+-// shape (TILE_ROWS_16, TILE_ROW_BYTES_64) come from the interface header and
+-// are used by name below. begin_region() configures all 8 tiles with the tile
+-// shape.
++// begin_region() configures all tile registers with the shared tile shape.
+@@ -57,3 +54,0 @@ constexpr int V_ODD_SLICE_TILE_6 = 6;
+-// One stored tile's worth of fp32 scores (16 rows x 16 values).
+-static_assert(sizeof(float) == 4, "AMX/AVX fp32 kernels assume 32-bit float");
+-constexpr size_t TILE_FP32S = TILE_ROWS_16 * TILE_ROW_BYTES_64 / sizeof(float);
+@@ -128,0 +124,2 @@ void end_region() noexcept {
++template <size_t group_heads>
++  requires(group_heads_ok(group_heads))
+@@ -130,3 +127 @@ void pack_q_group_128x4(const bf16* q_group, bf16* packed) noexcept {
+-  // Writes columns 0..3 of every panel; columns 4..15 are padding the caller
+-  // keeps zero (see the contract at the declaration). One panel per 32-dim
+-  // step.
++  // See the declaration in amx_attn_iface.hpp for the packed layout contract.
+@@ -135 +130 @@ void pack_q_group_128x4(const bf16* q_group, bf16* packed) noexcept {
+-      for (size_t q_head = 0; q_head < GROUP_HEADS_4; q_head++) {
++      for (size_t q_head = 0; q_head < group_heads; q_head++) {
+@@ -146,4 +141,6 @@ void pack_q_group_128x4(const bf16* q_group, bf16* packed) noexcept {
+-// Q as the B operand), then a transposing store of the 4 useful query rows
+-// into the caller's s buffer (UNSCALED). See Note [QK orientation] in
+-// amx_attn_iface.hpp.
+-void qk_rowmajor_128x4(const_native_k_view<PAGE_TOKENS_64, HEAD_SIZE_128> k_page,
++// Q as the B operand), then a transposing store of the group_heads useful
++// query rows into the caller's s buffer (UNSCALED). See Note [QK orientation]
++// in amx_attn_iface.hpp.
++template <size_t group_heads>
++  requires(group_heads_ok(group_heads))
++void qk_rowmajor_128x4(const_k_row_major_plane_view k_page,
+@@ -183,33 +180 @@ void qk_rowmajor_128x4(const_native_k_view<PAGE_TOKENS_64, HEAD_SIZE_128> k_page
+-  // Transpose s_transposed(64x16) -> s rows 0..3 only (width-4
+-  // specialization: only the k-loop stage-2 paths for output rows 0-3 are
+-  // emitted).
+-  for (int r = 0; r < 4; r++) {
+-    const float* src = s_transposed + r * TILE_FP32S;
+-    __m512 u[4][4];
+-    // row_group: which 4-row group of the 16x16 tile this pass interleaves
+-    // (rows 4*row_group .. 4*row_group+3).
+-    for (int row_group = 0; row_group < 4; row_group++) {
+-      __m512 r0 = _mm512_loadu_ps(src + (4 * row_group + 0) * 16);
+-      __m512 r1 = _mm512_loadu_ps(src + (4 * row_group + 1) * 16);
+-      __m512 r2 = _mm512_loadu_ps(src + (4 * row_group + 2) * 16);
+-      __m512 r3 = _mm512_loadu_ps(src + (4 * row_group + 3) * 16);
+-      __m512 t0 = _mm512_unpacklo_ps(r0, r1);
+-      __m512 t1 = _mm512_unpackhi_ps(r0, r1);
+-      __m512 t2 = _mm512_unpacklo_ps(r2, r3);
+-      __m512 t3 = _mm512_unpackhi_ps(r2, r3);
+-      u[row_group][0] = _mm512_castpd_ps(
+-          _mm512_unpacklo_pd(_mm512_castps_pd(t0), _mm512_castps_pd(t2)));
+-      u[row_group][1] = _mm512_castpd_ps(
+-          _mm512_unpackhi_pd(_mm512_castps_pd(t0), _mm512_castps_pd(t2)));
+-      u[row_group][2] = _mm512_castpd_ps(
+-          _mm512_unpacklo_pd(_mm512_castps_pd(t1), _mm512_castps_pd(t3)));
+-      u[row_group][3] = _mm512_castpd_ps(
+-          _mm512_unpackhi_pd(_mm512_castps_pd(t1), _mm512_castps_pd(t3)));
+-    }
+-    for (int k = 0; k < 4; k++) {
+-      __m512 p = _mm512_shuffle_f32x4(u[0][k], u[1][k], 0x88);
+-      __m512 q2 = _mm512_shuffle_f32x4(u[2][k], u[3][k], 0x88);
+-      _mm512_storeu_ps(
+-          s + k * s_stride_floats + r * 16, _mm512_shuffle_f32x4(p, q2, 0x88));
+-    }
+-  }
++  transpose_scores<group_heads>(s_transposed, s, s_stride_floats);
+@@ -218,2 +183,3 @@ void qk_rowmajor_128x4(const_native_k_view<PAGE_TOKENS_64, HEAD_SIZE_128> k_page
+-void weights_times_v_128x4(
+-    v_vnni_view<const bf16, PAGE_TOKENS_64, HEAD_SIZE_128> v_page,
++template <size_t group_heads>
++  requires(group_heads_ok(group_heads))
++void weights_times_v_128x4(const_v_vnni_plane_view v_page,
+@@ -228,4 +194,4 @@ void weights_times_v_128x4(
+-  // P: 16 rows x 64 bf16 bit patterns (the AVX-512 convert instruction
+-  // writes raw 16-bit lanes, so this scratch stays uint16_t); rows 4..15 are
+-  // zero padding (never written after thread init), so the padded tile rows
+-  // contribute nothing.
++  // The conversion writes bf16 bit patterns, so P uses uint16_t.
++  // A function template's thread_local exists once per instantiation, so a
++  // 4-head call never sees a 16-head call's rows. Note [Tile stores write 16
++  // rows] relies on that for its zero-row claim.
+@@ -233 +199 @@ void weights_times_v_128x4(
+-  for (size_t q = 0; q < GROUP_HEADS_4; q++) {
++  for (size_t q = 0; q < group_heads; q++) {
+@@ -277,0 +244,12 @@ void weights_times_v_128x4(
++// Keep these instantiations in sync with group_heads_ok() in amx_attn_iface.hpp.
++template void pack_q_group_128x4<GROUP_HEADS_4>(const bf16*, bf16*) noexcept;
++template void pack_q_group_128x4<GROUP_HEADS_16>(const bf16*, bf16*) noexcept;
++template void qk_rowmajor_128x4<GROUP_HEADS_4>(
++    const_k_row_major_plane_view, const bf16*, float*, size_t) noexcept;
++template void qk_rowmajor_128x4<GROUP_HEADS_16>(
++    const_k_row_major_plane_view, const bf16*, float*, size_t) noexcept;
++template void weights_times_v_128x4<GROUP_HEADS_4>(
++    const_v_vnni_plane_view, const float*, size_t, float*) noexcept;
++template void weights_times_v_128x4<GROUP_HEADS_16>(
++    const_v_vnni_plane_view, const float*, size_t, float*) noexcept;
++

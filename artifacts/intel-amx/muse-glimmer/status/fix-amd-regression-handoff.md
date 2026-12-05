@@ -1,0 +1,383 @@
+# Handoff: implement and test the fix for the AMD decode slowdown
+
+Written 2026-11-28 18:47 UTC by the Claude session that wrote the plan. It is for the agent that jhan starts
+next. All times are UTC. All paths without a leading slash are relative to `/home/jhan/workspace/intel-AMX`.
+
+## Short version
+
+You carry out the reviewed plan `muse-glimmer/status/fix-amd-regression.md`: first a controlled test of the
+hypothesis behind the fix, then the source change in tron, then the acceptance tests on an AMD test machine and
+on the Intel test machine. Both problems are yours: Muse Glimmer with 8 users, and llama-3.1-8b with 32 users,
+whose loss is not explained yet. You push nothing and open no pull request without jhan's go, and you stop
+wherever the plan says that the report goes to jhan.
+
+## Words used here
+
+The plan has the full list. The words that this file needs:
+
+- tron: the inference program under test. rinzler: its production server. runtron: its command-line tool.
+- PR: pull request. CI: continuous integration, the automatic test runs.
+- Nightly machine: andoria-b1a3, the AMD CI machine on which the nightly test shows the slowdown.
+- Cell: one model with one load. Cell G: Muse Glimmer, 8 users. Cell L: llama-3.1-8b, 32 users. Cell C:
+  llama-3.1-8b, 8 users (the control).
+- Attention kernel: the compiled function of tron that computes attention on the CPU. The two work arrays
+  (`s_pages` and `dot_q`) are local data of it.
+- Stack position: where the stack data of the worker threads lies inside a memory page of 4,096 bytes.
+- glibc setting: the environment variable `GLIBC_TUNABLES=glibc.rtld.optional_static_tls=<bytes>` (512 by
+  default). It moves the stack data of all threads without a change of the file.
+- Level L2: a rinzler file started by hand, with the load of the nightly test. Level L3: runtron with our builds.
+- Arm: one file or build under test, with its environment. Pass: every cell runs once on every arm.
+- Pilot run: a run with tron's own attention timers. It gives the time of one attention layer and is not counted
+  as a rate.
+- Machine T: the AMD test machine that you choose (section 5).
+- est.: estimate. us: microsecond.
+
+## 1. Your task
+
+### 1.1 The goal
+
+- The two nightly series of the AMD CI machine are back inside their normal bands: Muse Glimmer with 8 users
+  (normal 79.75 TPS) and llama-3.1-8b with 32 users (normal 29.68 TPS).
+- The speed of the attention kernel no longer depends on the layout of a build.
+- Nothing else gets slower: the control cell, the time to first token, and the AMX path on the Intel CPU.
+
+### 1.2 What is measured, and what is a hypothesis
+
+- Measured: the speed of the attention kernel follows the stack position of the worker threads. The nightly build
+  of Nov 26 sits at a slow position for Muse Glimmer. tron PR 5022 changed two sizes that moved it there.
+- Hypothesis H0: the two work arrays are the stack data that counts. Step S3 of the plan tests it. Write no PR
+  code before S3 confirms it.
+- Not explained: the loss of llama-3.1-8b with 32 users. The plan has four hypotheses for it (H1 to H4) and a
+  second stage (step S6).
+
+### 1.3 Done when
+
+- Checks A1 to A12 of section 6 of the plan have a result, each with its interval, or
+- a stop condition of the plan is reached, and jhan has your report.
+
+Check A13 (the nightly after the merge) is not yours.
+
+### 1.4 What you deliver
+
+1. A local branch of tron with the change, its note in the source and its unit test. No push.
+2. The scripts of your runs with a README in `exec/amd-fix-20261128/`, and the results in
+   `exec/results/amd-fix-20261128/<host>/`.
+3. A result page as an HTML file with a light background: the numbers in tables, a chart for every comparison,
+   the load of each machine, and what was not run.
+4. A draft of the PR text. It is not posted.
+5. A report to jhan in the chat after every stage (section 8).
+
+### 1.5 Not your task
+
+- The processor mechanism behind the slow positions.
+- A change of the AMX path.
+- Any test on the nightly machine andoria-b1a3 or on the Intel CI machine delphi-3bda.
+- The nightly watch. Another session runs it.
+
+## 2. Read first, in this order
+
+| # | File | Why |
+|---|---|---|
+| 1 | `muse-glimmer/status/fix-amd-regression.md` | The plan. It is the authority for every step, rule and check. Reviewed version: sha256 `8aa4cd44d28732af4a4f864bbc8b6540a74c0592dea74ff6100f2f4e85221d2b`. |
+| 2 | `muse-glimmer/status/fix-amd-regression.md.review.md` | The review record: 4 rounds, findings F1 to F10, ended with "No further comments." at 18:42 UTC. It tells you why the plan is built the way it is. |
+| 3 | `exec/amd-regress-20261127/README.md` | The run scripts, the measurement hooks, the analysis scripts, and the lessons of the test day. |
+| 4 | `muse-glimmer/status/debug-amd-regression.md`, sections 4.5 to 4.7 | The rules, the cells and the decision rule that the plan reuses. Do not edit this file. |
+| 5 | `exec/results/amd-regress-20261127/report.html` | The results of 2026-11-28 with charts. |
+| 6 | `exec/amd-fix-20261128/README.md` | Three desk tools of the plan and how to run them. |
+| 7 | The instruction files of your own session, and `CLAUDE.md`, `AGENTS.md` and `README.ci.md` of the tron repository | The rules that bind you. |
+
+If you change the plan, say so to jhan first. The plan was reviewed in the version of row 1.
+
+## 3. What exists today
+
+| What | Where | State |
+|---|---|---|
+| Nightly packages of Nov 25 to Nov 28, unpacked | `~/workspace/ai-runs/amd-regress-20261127-debs/unpacked/2026.11.2*` | Present. Nothing is installed. |
+| Our builds X, A, B, Y and two inner commits, staged like a package | the same folder, `b35build.*` | Present. Made on delphi-3b35. |
+| Build trees of these builds | delphi-3b35, `/var/tmp/jhan/b35-amxoff-{x,a,b,y,p,r}` | Present, est. 13 GB each. |
+| Run scripts of level L2 and L3, queues, analysis | `exec/amd-regress-20261127/` | The record of the test day. Copy what you need into your folder. Do not edit this folder. |
+| Settings of the two machines that were used | `exec/amd-regress-20261127/settings-andoria-07.sh`, `settings-andoria-11.sh` | Present: cards, engine layouts, huge pages per card, load limits, sha256 of every arm. |
+| Test trees on the machines | andoria-07 and andoria-11, `/var/tmp/jhan/` (2.2 GB and 3.1 GB) | Left in place: the arm trees `l2-arm-*` and script copies. `scripts-l2c` is the newest copy. |
+| State of andoria-07 and andoria-11 | | Cleaned on 2026-11-28: no process, no mount and no pid file of ours. The huge page files of the other account have their old sizes. |
+| Desk tools of the plan | `exec/amd-fix-20261128/` | `kernel-listing.py`, `array-address-check.py`, `check-plan-numbers.py`. |
+| tron repository | `~/workspace/tron` | Its local copy of main is older than the commit of Nov 26. Fetch first. The commits `73ab189135`, `1a7e0b637e`, `67a380d9c0` and `d78690dbf6` are present. |
+
+Not done yet:
+
+- No test of the plan has run.
+- No tron source is changed. No branch exists for this work.
+- Nobody of this work has logged in to sw-dev-01, the build machine of the plan.
+- The two tool extensions that section 3.2 of the plan describes are not written: the side-by-side mode of
+  `kernel-listing.py`, and `array-address-check.py` for a new build and for cell L.
+- None of the 7 decisions of section 8 of the plan is answered by jhan.
+
+## 4. The steps, with what you can reuse
+
+The plan gives the content of every step. This section adds the practical part.
+
+| Step | What | Reuse | New work |
+|---|---|---|---|
+| S0 | Prepare: machine, files, source, build machine | `machine-profile.sh` (passive), `membw.sh` (active, see section 5.4), the sha256 values in the settings files | The build machine check on sw-dev-01. A settings file if machine T is a new machine. |
+| S1 | Cell L with the nightly files: positions, scan, counted test | `queue-andoria-11d.sh` (scan), the counted block of `queue-andoria-07k.sh`, `tls-test-summary.py --cell L`, `analyze.py --level L2 --pairs` | A queue for 64 positions of two files. |
+| S2 | Build E | `build-inner-3b35.sh` (the recipe), `kernel-listing.py` | The experimental source change. The two tool extensions. |
+| S3 | Controlled tests of H0 | `l2-chain.sh` with `ENVX` and `L2_ENV_<arm>`, the hook `PERFMEM` | Queues for the offset scans and the pilot comparisons. A script for the paired intervals of layer times. |
+| S4 | Builds M and F | the same recipe | The final source change, the note, the unit test. |
+| S5 | Counted acceptance | `l2-chain.sh`, `analyze.py`, `run-cell.sh` (runtron, for the token check) | Arms for the three settings. |
+| S6 | Second stage for llama-3.1-8b | as above | Only if the plan sends you there. |
+| S7 | Intel check on delphi-3b35 | `exec/pr5022-amxoff-ab-20261126/` (README, `chain.sh`, `run-one.sh`, `collect.py`) | Arms M and F. |
+| S8 | Pull request | | Only after jhan's go. |
+
+Facts that save you time:
+
+- **Start with S0 and S1.** They need no build. S1b runs without attention for est. 3.6 hours while you write build
+  E.
+- **The scripts run on the test machine from a local copy.** Copy your script folder to `/var/tmp/jhan/` on the
+  machine and start queues from there, detached (`setsid nohup`). Results go to the shared folder.
+- **One chain at a time per machine.** The chains take a lock. A queue waits until no chain runs.
+- **A chain is done when its marker file exists** (`chain-<TAG>.done` in the result folder of the host).
+- **Arm names are one letter in the scripts.** Taken: x, y, z, u, v, w, t, a, b, X, A, B, Y, P, R. One file with
+  two environments needs two letters with the same version and sha256, as `queue-andoria-07k.sh` does for arm t.
+- **An arm needs a staged tree** like an unpacked package: `<version>/opt/positron/bin/rinzler`, `libversion.so`,
+  the FUSE library and `config/resource-map.yaml`. `build-rinzler-3b35.sh` shows the layout. Keep the version name
+  at 19 characters, so that the paths of all arms have the same length.
+- **Position scans.** For nightly file y in cell G: setting = 512 + (3136 − position) modulo 4096. In cell L:
+  setting = 512 + (2304 − position) modulo 4096. For any other file, sample its default position first.
+- **Hooks of the run script**, each as an environment variable: `ENVX="TRON_ATTN_STATS=1"` (attention timers),
+  `PERFSP` (stack pointer sampler), `PERFMEM` (memory sampler), `PERF` (profile). A run with a sampler is an extra
+  run and is never counted.
+- **The results folder is fixed in the scripts.** Many scripts of the old folder name `amd-regress-20261127` in
+  their paths (for example `NAME=` in `l2-run.sh`, `l2-chain.sh` and `chain.sh`). Change the name in your copies,
+  so that your results go to `exec/results/amd-fix-20261128/`.
+- **The cells are defined in `l2-chain.sh`.** A settings file holds the values of one machine only. A new machine
+  needs its own settings file: the PCI addresses of its cards, its limit of locked memory, and the huge pages per
+  card that follow from it.
+- **Run times of 2026-11-28:** est. 56 s per pilot run of cell G, est. 96 s per pilot run of cell L, est. 3.2
+  minutes per counted run, and 748 s to 796 s per build on delphi-3b35.
+- **The seed trace of Muse Glimmer** for a build lies on delphi-3b35 in `/var/tmp/jhan/seed-traces/b47f`. A build
+  on another machine needs a copy.
+- **The model registry with two models** is `exec/pr5022-amxoff-ab-20261126/models.amxoff.yaml`.
+- **The stack size of the threads** (S0 item 7) can be read from the stored mapping lists, for example
+  `exec/results/amd-regress-20261127/andoria-07/l2/logs/G__y__p81.0-2.maps`.
+
+## 5. The AMD machines
+
+### 5.1 The list, in jhan's words
+
+jhan wrote on 2026-11-28 at 06:06 UTC, for the debug work:
+
+> Please check the following AMD machines, in order, use one if nobody is using:
+> andoria-07 (please inspect this machine first, I am not sure if the machine functions)
+>
+> If the above are not good to use, please check the following:
+> The following are shared machines, so anyone may log in any time:
+> andoria-11
+> andoria-02
+> andoria-09
+> andoria-14
+> andoria-16
+
+jhan added three messages between 06:36 and 06:44 UTC:
+
+> So andoria-07 satisfies our need?
+
+> At machine page, I see this at andoria-07 note, `Has 1 bad DIMM; Has a temporary NIC while we order a new AOC;
+> will need to go offline in the future to swap it out`
+
+> If the bad DIMM is show stopper for the debug, please move on to check other shared machines
+
+For this handoff jhan asked on 2026-11-28 to "list the andoria machines as I listed before and instruct the new
+agent how to pick andoria machine to do machine test". So the same six machines hold for your tests, in the same
+order, and no other andoria machine.
+
+### 5.2 What is known about each machine
+
+| Machine | Known on 2026-11-28 | Fit for this work |
+|---|---|---|
+| andoria-07 | It functions. 2 AMD EPYC 9654, 8 FPGA cards, FPGA image 01.05.08.00, 272 huge pages of 1 GB, no root. One bad memory module: its two CPU sockets read 234 GB/s and 214 GB/s, and the two halves of a socket get unequal shares. Cell L ran at 20.0 TPS there (the nightly machine: 29.7 TPS). The machine page says that it will go offline for a hardware swap. | Cell G: yes. The loss of Muse Glimmer repeated there, and the scan of 32 positions ran there. Cells L and C: no. |
+| andoria-11 | 2 AMD EPYC 9654, 8 FPGA cards, FPGA image 01.05.10.00 (the image of the nightly machine), 280 huge pages, no root. Its sockets read 364 GB/s and 359 GB/s, shared evenly. All three cells ran. Its rates were within 3 % of the nightly machine. Another account ran a job on it twice that day, and 14 of our starts were refused and ran later. | All cells: yes. |
+| andoria-02, andoria-09, andoria-14 | Not inspected in this work. On 2026-11-19 all three were listed as runners of tron's legacy CMake CI workflow, with the labels `fpga` and `test`. CI jobs of tron PR 5022 ran on andoria-09 on 2026-11-24 and on andoria-02 and andoria-09 on 2026-11-25. The FPGA test job of that workflow took about 10 minutes, and a job can start at any time. | Not known. |
+| andoria-16 | Not inspected in this work. Nothing is known. | Not known. |
+
+Sources: `exec/amd-regress-20261127/README.md`, the files `profile-andoria-*.txt`, `membw-andoria-*.txt` and
+`rt-results.txt` under `exec/results/amd-regress-20261127/`. For the CI runners: the workflow file
+`cmake-single-platform.yml` of tron and the CI runs of tron PR 5022, as noted on those days. They were not read
+again today.
+
+### 5.3 How to pick the machine
+
+Machine T must run cells G, L and C. Go through the list in jhan's order and take the first machine that passes
+all four tests below.
+
+1. **Is it reachable?** `ssh jhan@<host>` from the agent machine. The plain host name can log in as another
+   account and fail.
+2. **Is somebody using it?** Look only. Start nothing.
+   - Other accounts that are logged in (`who`).
+   - Processes of other accounts that use CPU, and engines. Search engines by command line (`rinzler`, `runtron`),
+     because tron renames its threads.
+   - Open FPGA cards and held huge pages. `load-snapshot.py` of the script folder reports both.
+   - A CI runner with a job in progress. A runner counts as a user of the machine.
+   - If somebody uses it: do not wait on it for long. Go on to the next machine, and come back later if you need
+     to.
+3. **Does it meet the needs of the plan (section 4.1 of the plan)?** `machine-profile.sh` reads all of this and
+   starts nothing.
+   - CPU: 2 AMD EPYC 9654.
+   - 8 FPGA cards, bound to `vfio-pci`, with the device files of group `positron`, so that the account opens them.
+   - Huge pages of 1 GB: 88 free ones for a cell (2 engines of 44, or 4 engines of 22). The limit of locked memory
+     of the account must allow 44 for one process.
+   - The weights of both models under `/opt/positron/weights/huggingface/_promoted`.
+   - Ubuntu 22.04 with glibc 2.35, as the builds need.
+4. **Is its memory healthy enough for cell L?** This test is active, so it comes last, on the one machine that
+   passed tests 1 to 3, and only after a load check that finds no other user. `membw.sh` compiles a small program
+   under `/var/tmp/jhan` and reads memory with up to 72 threads for est. 1 minute. The machine needs est. 300 GB/s
+   per CPU socket. For andoria-07 and andoria-11 use the stored values of section 5.2, unless the hardware changed.
+
+What follows from today's knowledge:
+
+- **andoria-07 comes first in the list, and it fails test 4** for cell L. jhan said for that case to move on to
+  the shared machines. So andoria-07 is not machine T, unless its memory module is replaced and `membw.sh` shows
+  it.
+- **andoria-11 is then the first candidate.** All earlier results of cell L come from it, and its trees are still
+  there. Test 2 decides on the day.
+- **andoria-07 can be the optional second machine** for cell G (step S5 of the plan), when nobody uses it.
+- **andoria-02, andoria-09, andoria-14.** Check first whether the CI runner is still installed and active. If it
+  is, skip the machine: our engines hold all 8 cards, and a CI job that starts in that time can fail. This is my
+  caution and not jhan's word. If these three are the only free machines, ask jhan before you use one.
+- **andoria-16.** It needs the full first look: tests 1 to 4, a new settings file, and the same-build control of
+  the plan.
+- **No machine passes:** stop and tell jhan. Do not take a machine that is not in the list.
+
+After the choice:
+
+- Stay on machine T for all comparisons of the plan. Only differences inside one machine are read.
+- A machine without earlier results needs the same-build control (a second copy of nightly file x as an arm).
+- Write the choice, the time and the result of the four tests into your README.
+
+### 5.4 Rules on a shared machine
+
+- Before every run the script takes a load snapshot. It refuses the run when another account is logged in, when a
+  process of another account uses more than half a CPU, when all CPUs together are more than 0.5 % busy, or when a
+  card is open. A refused run waits and tries again. Keep these limits.
+- Count the refused runs and report them. Report the load of every machine in every report.
+- Never stop or change a process of another account. No `sudo`.
+- tron reuses the huge page files of other accounts in `/dev/hugepages` and changes their size. Record the sizes
+  before your first run, and set them back at the end with `restore-hugepages.sh`.
+- At the end remove the files `/var/log/positron/rinzler-*.run` that hand-started servers wrote, check that no
+  process and no mount of yours is left, and say in the report what stays under `/var/tmp/jhan`.
+- If another user appears and stays, pause your queue. The other user goes first.
+
+## 6. Rules that bind you
+
+**Machines**
+
+- No andoria machine outside the list of section 5.1. Not andoria-b1a3, not delphi-3bda.
+- **Build machine: sw-dev-01.** The plan builds there, because jhan's written instruction for tron builds names it
+  (`~/.codex/AGENTS.md`, section "dev build machine"). Step S0 item 6 of the plan comes first: build commit y
+  there, and compare it with our build Y (kernel listings, TLS size, a short run on machine T and on delphi-3b35).
+  If the build is not equal, or cannot be made, or does not start on the test machines: stop and ask jhan
+  (decision 6 of the plan). Do not move the builds to delphi-3b35 on your own.
+  - What is known of sw-dev-01 comes from a note of 2026-08-28 and is not checked again: builds ran there in a
+    container, inside a Nix shell with clang 19, and `~/workspace` was the same shared folder.
+- **delphi-3b35** is the Intel test machine. We own the second half of its FPGA cards: keep
+  `SYSTEM_CONFIG="--instance 1,2"`, and use the CPUs 96 to 143 only. Measure the load before every performance
+  test with `exec/3b35-inspect-20261112/load-snapshot.sh`, and report it. No root there. Do not print the
+  environment or the setup script over ssh.
+- **The agent machine** allows 6 CPUs for your shell commands. Size every worker pool from `nproc`. Do not widen
+  the CPU pin.
+- Do not create files or folders directly in `~/workspace`. New working trees go under `~/workspace/ai-runs/`.
+
+**Source, commits, PR**
+
+- Local commits on your own branch are part of this task. Nothing is pushed, and no PR is opened, before jhan
+  says so.
+- On the agent machine a plain `git commit` in a tron worktree fails, because the commit hook needs a program that
+  is not installed there. Do the checks of the hook by hand (whitespace, no `#include <cassert>`, the note that
+  the code names exists), then commit with `--no-verify`, and say so in your report.
+- No issue number and no PR number in source comments.
+- Keep the PR to its purpose. A change that has not run the system tests does not go in.
+- Before the merge the legacy CMake workflow must run on the final commit: `gh workflow run
+  cmake-single-platform.yml --ref <branch> -F skip_benchmarks=true`. It is the only CI pipeline that builds the
+  AMX code. Its host tests must land on an Intel runner once. This is part of step S8 and needs jhan's go like the
+  push.
+- Use the skills of the project for the code and the text: the C++ coding guide, the tron code review, the PR
+  description, and plain English.
+
+**Method**
+
+- The read-outs, the settings and the rules of a step are fixed before the step runs. Do not look at paired
+  statistics between the planned looks.
+- An exploring scan decides nothing. A decision needs fresh runs (rules 2 and 3 of section 4.4 of the plan).
+- Every run proves which file ran, by its sha256.
+- Name a cause only after a controlled test. Call everything else a lead or a hypothesis.
+- Where data is missing, write "Insufficient data" and name the measurement that would resolve it.
+
+## 7. Traps of the test day
+
+- **Never edit a script that a queue on a machine is running.** Copy the scripts to a new folder on the machine
+  and start the next queue from there.
+- **`pgrep -f` matches your own ssh command line.** Use a bracket in the pattern (`[l]2-chain.sh`), or a pid file.
+- **A background command of the agent harness that sets a timeout is cut at that time.** Start long waiters
+  without one.
+- **The shared folder lags.** A file that a test machine just wrote can stay invisible on the agent machine for
+  minutes. Poll markers over ssh.
+- **A sampler changes the time.** The stack pointer sampler added est. 3 us per layer. Keep timer runs free of
+  samplers when the level counts.
+- **Huge pages.** The limit of locked memory caps one process at 45 (andoria-07) or 47 (andoria-11) huge pages.
+  tron stops at start when the capped count cannot be divided by the cards of the engine. 44 for 4 cards and 22
+  for 2 cards work.
+- **llama-3.1-8b with 32 users on delphi-3b35** needs `--nr_hugepages 64` and `USE_HW_ATTN=0`. With fewer huge
+  pages most requests fail, and the rate of the rest cannot be compared.
+- **`perf record --data-page-size`** is not supported by the kernel of the AMD machines. The hook falls back to
+  the form without it.
+- **Our build is fast in cell G at its default setting.** A comparison of a fixed build with nightly file x alone
+  can pass without fixing anything. This is why the plan tests the base build at its slow setting (check A2).
+- **The same executable can differ by 3.6 % in cell L** when only the stack moves. Compare two builds at equal
+  settings, and sample the position when in doubt.
+- **The formula for the position is fitted.** For a new build, or a file whose position was never sampled, sample
+  first (S0 item 8 of the plan).
+
+## 8. When you stop and ask jhan, and what you report
+
+Stop and report at these points. The plan names each of them:
+
+1. S0: no machine of the list passes the four tests of section 5.3.
+2. S0 item 6: the build from sw-dev-01 is not equal to our build Y, or it cannot be made or run (decision 6).
+3. S3b: the two arrays do not carry an effect of the nightly size, or the sign is the opposite one twice.
+4. S3c and S3d: the build still depends on the stack position after the constant stack start is added.
+5. S5: a check of cell G fails. Or check A1 fails twice.
+6. Any required check that is open after 8 passes.
+7. S6: a result that its case table does not list.
+8. S7: the Intel CPU loses speed with the change.
+9. Before any push, any PR, and any CI run that you start by hand.
+
+Decisions that jhan has not taken yet (section 8 of the plan): the scope of the PR, one PR or two, a test on the
+nightly machine, a stopgap, a new change for the llama-3.1-8b hypotheses, the build machine, and a build with all
+models. Only the build machine can block you early, and only if the check of S0 item 6 fails.
+
+Every report to jhan has:
+
+- a short version of at most three sentences,
+- the result of each check with its interval, and whether the interval contains 0,
+- the load of each machine during the runs, and the number of refused runs,
+- what was not run, and what is "Insufficient data",
+- the state in which you left each machine,
+- the open decisions.
+
+Report after S1 (what the scan and the counted test say about llama-3.1-8b), after S3 (whether H0 holds), after
+S5 (the acceptance), and at the end.
+
+## References
+
+- The plan: `muse-glimmer/status/fix-amd-regression.md`. Its review record:
+  `muse-glimmer/status/fix-amd-regression.md.review.md` (session `20261128T1816Z-6f26be`).
+- The debug plan: `muse-glimmer/status/debug-amd-regression.md` (reviewed, not to be edited).
+- The scripts and the README of the test day: `exec/amd-regress-20261127/`. Results:
+  `exec/results/amd-regress-20261127/`. Result page: `exec/results/amd-regress-20261127/report.html`.
+- The desk tools of the plan: `exec/amd-fix-20261128/`, outputs in `exec/results/amd-fix-20261128/`.
+- The runtron recipes on delphi-3b35: `exec/pr5022-amxoff-ab-20261126/README.md` and
+  `exec/pr5022-optb-20261124/README.md`.
+- jhan's messages about the machines: the session of 2026-11-28 that wrote the plan, at 06:06, 06:36, 06:43 and
+  06:44 UTC, and the request for this handoff.
+- The CI workflow: `README.ci.md` of the tron repository, section "CMake and CTest
+  (`cmake-single-platform.yml`)".
+- The build machine rule: `~/.codex/AGENTS.md`, section "dev build machine". The note on the container there:
+  `~/.claude/projects/-home-jhan-workspace-intel-AMX/memory/claude-box-tron-build-env.md`.

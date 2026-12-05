@@ -1,0 +1,427 @@
+### FINDING ANSWER
+Case (c) holds for group_heads_ok, shape_ok and eligible in all 11 builds: the compiler evaluates them while it compiles, and no instruction of a build computes them. It is not case (a): no build has a symbol of the three functions in .symtab or .dynsym, so no call instruction can have them as its target. It is not case (b): every use in product code at both commits stands where C++ demands a compile-time value (if constexpr, static_assert, a constexpr variable, a requires clause), and the argument kv_mul (query heads per KV head) is a template constant. The debug name table of the builds C, S, D and g agrees: it has no entry for the three functions, and it has entries for the helpers that are inlined into run-time code (is_dense_amx_page, apply_dense_amx_page). So the PR form "group_heads_ok(kv_mul)" and the test form "kv_mul == 4 || kv_mul == 16" are the same compile-time condition, and the pair C to S compares "the gate refuses 16 heads" with "the gate accepts 16 heads", not a function call with an inline expression. What the gate line does change: its value becomes true for Muse Glimmer, so the compiler builds the AMX page code (apply_dense_amx_page, inlined) into the attention function of Muse Glimmer. That function grows from 1,771 to 2,328 instructions (2,316 in the PR build), gets 6 calls to AMX functions, and its stack frame grows from 9,408 to 13,824 bytes; all numbers of the record are confirmed. The 4,416 extra frame bytes are not the sum of the new arrays (12,480 bytes): the compiler puts the 8,192-byte output array amx_o at the place of the 4,096-byte AVX score array (+4,096 bytes), and the other slots take 320 bytes more. On a CPU without AMX the AMX page code stays behind a run-time guard (available() reads CPUID), but the guard itself runs there. One sentence of the record is too strong ("the gate line adds a branch that never runs"): the gate line also changes code that runs on the AMD CPU, because the loop per key token has 208 instructions in build S against 204 in build C, and the guard adds one call per function call and two tests per query token and page.
+
+### CLAIMS
+[0] {
+ "claim": "Source, both commits: every use of shape_ok, group_heads_ok and eligible in product code (h/ and src/) is in a context where the language forces evaluation at compile time. Uses that allow run-time evaluation: 0.",
+ "evidence": "PR commit 67a380d9c0: self_attention.hpp:1535 'constexpr bool amx_eligible = amx_attn_h128g4::eligible<typename model::activation_scalar>(geometry.kv.head_size, geometry.kv_mul());' ; :1629 'if constexpr (amx_eligible) {' ; :1743 'static_assert(amx_attn_h128g4::eligible<...>(operation_head_size, operation_kv_mul), ...)' ; :1882 'if constexpr (amx_attn_h128g4::eligible<typename model::activation_scalar>(operation_head_size, operation_kv_mul)) {' ; amx_attn_iface.hpp:160 'return model_head_size == HEAD_SIZE_128 && group_heads_ok(model_kv_mul);' (inside constexpr shape_ok) ; :175 (shape_ok inside constexpr eligible) ; 'requires(group_heads_ok(group_heads))' at amx_attn_iface.hpp:198, 238, 252, amx_attn_transpose.hpp:47, amx_attn.cpp:125, 145, 184. Commit before the PR 1a7e0b637e: the same three uses of eligible at self_attention.hpp:1537, 1745, 1881 and 'if constexpr (amx_eligible)' at 1632; shape_ok only at amx_attn_iface.hpp:165; no group_heads_ok. 'git grep -E \"shape_ok|group_heads_ok\"' gives 3 lines before the PR and 18 lines at the PR, all in the two headers, amx_attn.cpp and two test files.",
+ "kind": "read from source",
+ "command": "git -C /home/jhan/workspace/tron grep -n -w -E \"shape_ok|group_heads_ok|eligible\" <commit>   (both commits, whole repository); git -C /home/jhan/workspace/tron grep -n -E \"shape_ok|group_heads_ok\" <commit>",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/s1-uses-table.md"
+}
+[1] {
+ "claim": "The gate arguments are compile-time constants: the shape (geometry) is a template parameter of the attention code, so no run-time value of kv_mul exists that an instruction could compare.",
+ "evidence": "self_attention.hpp (PR commit) 1732-1741: 'template <attention_geometry geometry> TRON(inline) void apply_dense_amx_page(...' and 'constexpr size_t operation_kv_mul = geometry.kv_mul();' ; kv_cache.hpp:201 'constexpr size_t kv_mul() const noexcept { return n_query_heads / kv.n_kv_heads; }'",
+ "kind": "read from source",
+ "command": "git -C /home/jhan/workspace/tron show 67a380d9c0:h/tron/models/self_attention.hpp ; git -C /home/jhan/workspace/tron grep -n -E \"struct attention_geometry|kv_mul\\(\\) const\" 67a380d9c0 -- h src",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/src-67a380d9c0-self_attention.hpp.txt"
+}
+[2] {
+ "claim": "Tests and other folders hold no run-time use that reaches rinzler. The tests use eligible only in STATIC_REQUIRE and group_heads_ok only in requires clauses. The generator folder ingest/ does not name the AMX namespace. The patches of the 9 test builds add no use of the three functions.",
+ "evidence": "t/t_amx_numerics.cpp:170 'STATIC_REQUIRE(eligible<tron::bf16>(HEAD_SIZE_128, GROUP_HEADS_4));' ; t/t_amx_dispatch_dtype.cpp:322 'requires(group_heads_ok(group_heads))' ; 'git grep -l amx_attn' lists 13 files at the PR commit, none under ingest/ or bin/ ; build-<tag>.diff of s t u g b n h f m: the only changed line that names one of the functions is '-  return model_head_size == HEAD_SIZE_128 && group_heads_ok(model_kv_mul);' in build-g.diff and build-n.diff (the revert of the gate line). That Catch2 STATIC_REQUIRE is a static_assert is external knowledge, not fetched; git grep finds no CATCH_CONFIG_RUNTIME_STATIC_REQUIRE.",
+ "kind": "read from source",
+ "command": "git -C /home/jhan/workspace/tron grep -l \"amx_attn\" 67a380d9c0 ; grep -n -E \"^[+-].*(shape_ok|group_heads_ok|eligible)\" build/build-<tag>.diff",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/s1-build-diffs-gate-uses.txt"
+}
+[3] {
+ "claim": "No build of the 11 (C D S T U g b n h f m) has a symbol of group_heads_ok, shape_ok or eligible itself, in .symtab or in .dynsym.",
+ "evidence": "s2-table.md, every row: 'own: group_heads_ok 0 | own: shape_ok 0 | own: eligible<> 0 | any name with shape_ok 0 | any name with 8eligibleI 0'. The tables are not stripped: .symtab has 138,079 to 138,086 symbols per build, local ones included (for example 't _ZN4tron15amx_attn_h128g412_GLOBAL__N_118detect_and_requestEv'); .dynsym has 875 symbols per build.",
+ "kind": "measured",
+ "command": "s2-symbols.sh (nm --print-size <build>; nm -D --print-size <build>, one build at a time) then python3 s2-table.py",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/s2-table.md"
+}
+[4] {
+ "claim": "The name group_heads_ok appears in symbol names only inside the constraint of OTHER functions: 8 symbols in the builds D, g, h, f, m (6 kernel functions and 2 thread-local buffers P), 6 in the builds b and n (6 kernel functions, no buffer symbol of that form), 0 in C, S, T, U.",
+ "evidence": "build D: '0000000001a4dbb0 00000000000004f5 W _ZN4tron15amx_attn_h128g421weights_times_v_128x4ILm16EQclL_ZNS0_14group_heads_okEmET_EEEvNS_11v_vnni_viewIKNS_4bf16ELm64ELm128EEEPKfmPf' and '0000000000001e40 0000000000000800 W _ZZN4tron15amx_attn_h128g421weights_times_v_128x4ILm16EQclL_ZNS0_14group_heads_okEmET_EEEv...E1P'. s2-table.md column 'inside a constraint': D 8, g 8, h 8, f 8, m 8, b 6, n 6, C 0, S 0, T 0, U 0.",
+ "kind": "measured",
+ "command": "grep -E \"group_heads_ok|shape_ok|8eligibleI|amx_attn_h128g4\" on the nm output of each build",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/s2-symtab-D-filtered.txt"
+}
+[5] {
+ "claim": "No call instruction of a build can have group_heads_ok or shape_ok as its target, because no machine code of these functions exists in a build: no symbol (claim above) and no debug entry name (claim below). In the attention function of Muse Glimmer of all 11 builds the count of direct calls or jumps to the three functions is 0, and the function has no indirect call or jump.",
+ "evidence": "s3-attn-function.txt, each of the 11 builds: 'direct calls or jumps to group_heads_ok, shape_ok or eligible themselves: 0' and 'indirect calls and jumps (through a register or memory): 0'. No whole build was disassembled (rule of the task).",
+ "kind": "measured",
+ "command": "python3 -B s3-attn-function.py OUT C=<build> S=<build> T=... (objdump -d --no-show-raw-insn -M intel --start-address --stop-address over the symbol found by kernel_symbol() of kernel-pair.py)",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/s3-attn-function.txt"
+}
+[6] {
+ "claim": "The numbers of the record for the attention function of Muse Glimmer are confirmed. C, T, g, n: 1,771 instructions, frame 9,408 bytes. S, U: 2,328 and 13,824. D, b, h: 2,316 and 13,824. f: 2,320. m: 2,324. Frame alignment 64 bytes in all.",
+ "evidence": "s3-attn-function.txt: 'build C ... size 10119 bytes, 1771 instructions, frame: sub rsp 9408 bytes, aligned to 64 bytes' ; 'build S ... size 13239 bytes, 2328 instructions, frame: sub rsp 13824 bytes' ; 'build D ... size 13181 bytes, 2316 instructions, frame: sub rsp 13824 bytes' ; listing D: '193104d: and rsp,0xffffffffffffffc0' '1931051: sub rsp,0x3600'. s3-table.md last column: 'equal' for all 11 builds.",
+ "kind": "measured",
+ "command": "python3 -B s3-attn-function.py (as above)",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/s3-table.md"
+}
+[7] {
+ "claim": "The AMX branch is part of the attention function exactly in the builds whose gate accepts 16 heads (S, U, D, b, h, f, m), and absent in C, T, g, n. With the branch the function has 6 direct calls into tron::amx_attn_h128g4 (available, begin_region, pack_q_group_128x4, qk_rowmajor_128x4, weights_times_v_128x4, end_region) and 55 or 56 direct calls in all. Without it: 0 such calls and 36 direct calls, and not even available() is called.",
+ "evidence": "build S: 'direct calls: 56 in all, 31 different targets' ; 'direct calls into tron::amx_attn_h128g4: 6 {\"tron::amx_attn_h128g4::available()\": 1, \"...begin_region()\": 1, \"...pack_q_group_128x4(tron::bf16 const*, tron::bf16*)\": 1, \"...qk_rowmajor_128x4(...)\": 1, \"...weights_times_v_128x4(...)\": 1, \"...end_region()\": 1}'. build C: 'direct calls: 36 in all, 21 different targets' ; 'direct calls into tron::amx_attn_h128g4: 0 {}'. build D: 55 calls, 6 into the namespace, the three kernels as the 16-head instantiations ('..._128x4ILm16EQclL_ZNS0_14group_heads_okEmET_EE...').",
+ "kind": "measured",
+ "command": "python3 -B s3-attn-function.py (as above)",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/s3-attn-function.txt"
+}
+[8] {
+ "claim": "The attention function itself holds no AMX instruction in any build. The tile instructions live in the kernel functions of amx_attn.cpp, which the AMX branch reaches by call.",
+ "evidence": "s3-attn-function.txt, all 11 builds: 'AMX instructions (tile*, tdp*, ldtilecfg, sttilecfg): 0 {}'",
+ "kind": "measured",
+ "command": "python3 -B s3-attn-function.py (as above)",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/s3-attn-function.txt"
+}
+[9] {
+ "claim": "apply_dense_amx_page and is_dense_amx_page are not functions of their own in any build. They are inlined into the attention function.",
+ "evidence": "s3-helper-symbols.txt, all 11 builds: 'apply_dense_amx_page=0 is_dense_amx_page=0 ... packed_amx_query=0' (count of .symtab names). Source: 'TRON(inline) void apply_dense_amx_page(' and h/common/attributes.hpp:78 '#define tron_inline inline __attribute__((always_inline))'. Listing D holds the calls of the two kernels inside the attention function: '193201b: call 1a4d400 <..qk_rowmajor_128x4ILm16E..>' and '1933898: call 1a4dbb0 <..weights_times_v_128x4ILm16E..>'. The 3 symbols that hold apply_page_tok are lambdas inside it (names end in '...EEEEDaS1J_').",
+ "kind": "measured",
+ "command": "grep -c apply_dense_amx_page <nm output of each build> ; git -C /home/jhan/workspace/tron grep -n always_inline 67a380d9c0 -- h/common",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/s3-helper-symbols.txt"
+}
+[10] {
+ "claim": "Debug information exists in the builds (RelWithDebInfo, clang 19.1.7). The debug name table (.debug_str) of the builds C, S, D and g has no entry for group_heads_ok, shape_ok or eligible. It has entries for functions that are inlined into run-time code. So no debug entry (DW_TAG_subprogram or the origin of a DW_TAG_inlined_subroutine) of the three functions can exist.",
+ "evidence": "readelf -SW build D: '[33] .debug_info PROGBITS ... 2dc6368 ... C' and '[35] .debug_str ... d0a253'. s7-debug-str-D.txt: '.debug_str has 107747526 bytes after decompression, 473593 entries' ; 'entry exactly group_heads_ok : 0' ; 'entry exactly shape_ok : 0' ; 'entry exactly eligible : 0' ; 'entries that start with eligible< : 0' ; 'entries that start with _ZN4tron15amx_attn_h128g414group_heads_okE : 0' ; controls: 'entry exactly is_dense_amx_page : 1', 'entry exactly amx_eligible : 1', 'entry exactly detect_and_request : 1', 'entries that start with apply_dense_amx_page< : 2'. The 5 names that end in 'eligible' are amx_eligible, hw_attn_eligible, hw_eligible, model_instance_is_hwattn_eligible, model_shape_is_hwattn_eligible. Same zero counts in C, S, g.",
+ "kind": "measured",
+ "command": "readelf -SW <build D> ; python3 -B s7-debug-str.py D=<build> (reads and decompresses .debug_str from the ELF file; 1 s per build)",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/s7-debug-str-D.txt"
+}
+[11] {
+ "claim": "The debug names show directly what the gate value switches: the AMX page function is instantiated for the Muse Glimmer shape only in builds whose gate accepts 16 heads.",
+ "evidence": "builds S and D: \"entries that start with apply_dense_amx_page< : 2 ['apply_dense_amx_page<tron::attention_geometry{32, {8, 128}}>', 'apply_dense_amx_page<tron::attention_geometry{32, {2, 128}}>']\" and 2 entries of packed_amx_query<. builds C and g: \"entries that start with apply_dense_amx_page< : 1 ['apply_dense_amx_page<tron::attention_geometry{32, {8, 128}}>']\" and 1 entry of packed_amx_query<. Geometry {32, {2, 128}} = 32 query heads, 2 KV heads, head size 128 = 16 heads per KV head (Muse Glimmer); {32, {8, 128}} = 4 heads per KV head (llama-3.1-8b).",
+ "kind": "measured",
+ "command": "python3 -B s7-debug-str.py C=<build> ; S=<build> ; D=<build> ; g=<build>",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/s7-debug-str-S.txt"
+}
+[12] {
+ "claim": "The local arrays that the AMX branch declares need 12,480 bytes for the Muse Glimmer shape: s_pages 16 x 64 x 4 = 4,096 bytes, corr_arr, m_new_arr and sum_arr 16 x 4 = 64 bytes each (192 bytes), amx_o 16 x 128 x 4 = 8,192 bytes. The source before the PR (builds S, U) has one more: 'tensor<operation_head_size> scratch' of 512 bytes inside the update loop. The sum does not equal the frame growth of 4,416 bytes.",
+ "evidence": "self_attention.hpp PR commit: 1758 'auto s_pages = make_array_of<tensor<page::page_size>, operation_kv_mul>(uninitialized);' ; 1769 'float corr_arr[operation_kv_mul], m_new_arr[operation_kv_mul], sum_arr[operation_kv_mul];' ; 1791 'alignas(64) float amx_o[amx_attn_h128g4::TILE_ROWS_16 * operation_head_size];'. Before the PR: 1757 'tensor<operation_kv_mul, page::page_size> s_pages;' ; 1798 'tensor<operation_head_size> scratch;'. Measured size of the AMX s_pages in build S: '1938694: mov edx,0x1000' '1938699: lea rdi,[rsp+0x25c0]' 'call memset@plt' (4,096 bytes).",
+ "kind": "read from source",
+ "command": "git -C /home/jhan/workspace/tron show 67a380d9c0:h/tron/models/self_attention.hpp ; git -C /home/jhan/workspace/tron show 1a7e0b637e:h/tron/models/self_attention.hpp",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/src-67a380d9c0-self_attention.hpp.txt"
+}
+[13] {
+ "claim": "Where the 4,416 bytes come from (places measured, the split is arithmetic on them): in the builds S and D the compiler gives the AMX arrays the frame bytes of the AVX arrays. amx_o lies at frame byte 1,472, the place of the AVX score array s_pages. The AMX score array lies at frame byte 9,664, the place of the query-vector copies dot_q. Old frame: 576 (low slots) + 4,096 (s_pages) + 576 (slots between) + 4,096 (dot_q) + 64 = 9,408. New frame: 1,472 (low slots) + 8,192 (amx_o over s_pages) + 4,096 (AMX s_pages over dot_q) + 64 = 13,824. So +4,096 bytes come from the larger shared slot and +320 bytes from the other slots.",
+ "evidence": "s5-frame-layout.txt: 'build C: frame 9408 ... s_pages reached by stack pointer + 576; dot_q reached by stack pointer + 5248' ; 'build D: frame 13824 ... s_pages reached by stack pointer + 1472; dot_q reached by stack pointer + 9664' ; 'AMX branch: call of qk_rowmajor_128x4 at +0xfdb; stack addresses in argument registers: rdi = rsp+464 (0x1d0), rdx = rsp+9664 (0x25c0)' ; 'AMX branch: call of weights_times_v_128x4 at +0x2858; ... rcx = rsp+1472 (0x5c0), rsi = rsp+9664 (0x25c0)'. Same four places in build S. Listing D: '1932013: lea rdx,[rsp+0x25c0]' before the QK call; '1933832: lea r14,[rsp+0x5c0]' ... '1933895: mov rcx,r14' before the PV call. Build C uses the slots rsp+4672 (8 uses) and rsp+4736 (2 uses) between the two arrays (s5-frame-constants.txt).",
+ "kind": "measured",
+ "command": "python3 -B s5-frame-layout.py OUT C=<build> S=<build> D=<build> (dot_loop() and array_access() of kernel-pair.py for the AVX arrays; the lea in front of each AMX kernel call for the AMX arrays)",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/s5-frame-layout.txt"
+}
+[14] {
+ "claim": "Hypothesis: the 320 bytes of other slots hold the three 64-byte arrays corr_arr, m_new_arr, sum_arr (192 bytes) and 128 bytes of saved values or padding. The listing shows one 64-byte array of the AMX branch at rsp+256, but the owner of each slot was not read. The debug location entries of these variables, read with llvm-dwarfdump on build D, would confirm or reject it.",
+ "evidence": "listing D: '1932050: vmovss DWORD PTR [rsp+r12*1+0x100],xmm0' with 'add r12,0x4' 'cmp r12,0x40' (16 values of 4 bytes) and '19338e0: vbroadcastss zmm1,DWORD PTR [rsp+rcx*1+0x100]'",
+ "kind": "hypothesis",
+ "command": "sed -n 773,790p and 1842,1862p of s3-listing-D.txt",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/s3-listing-D.txt"
+}
+[15] {
+ "claim": "The run-time guard of the AMX branch, build D (same pattern in build S): the function calls available() once per call and keeps the result in a stack byte. Per query token and page it tests that byte, and when it is 0 it sets the packed-query pointer to null. Then it tests the pointer and the dense-page conditions, and every failed test jumps to the AVX loop.",
+ "evidence": "listing D: '1931593: call 1a4e0b0 <_ZN4tron15amx_attn_h128g49availableEv>' '1931598: mov edx,eax' '19315d1: mov BYTE PTR [rsp+0x15],dl' '19315d5: test dl,dl' '19315df: je 193163d' (skips resize and begin_region) ; '1931c6c: cmp BYTE PTR [rsp+0x15],0x0' '1931c79: je 1931e10' ; '1931e10: xor r9d,r9d' ; '1931eb9: test r9,r9' '1931ebc: je 19323e0' '1931ec2: cmp r15d,0x40' '1931ec6: jne 19323e0' '1931ecc: test bl,bl' '1931ece: je 19323e0' ... '1931ef2: cmp eax,r14d' '1931ef5: jge 19323e0' ; fall-through reaches '193201b: call 1a4d400 <..qk_rowmajor_128x4ILm16E..>'. Source: 1538 'const bool amx_on = amx_eligible && amx_attn_h128g4::available();' ; 1627-1634 'const bf16* amx_qp = nullptr; ... if constexpr (amx_eligible) { if (amx_on) { amx_qp = packed_amx_query<geometry>(...' ; 1884 'if (amx_q_packed != nullptr && is_dense_amx_page(...'.",
+ "kind": "measured",
+ "command": "python3 script over s3-listing-D.txt and s3-listing-S.txt (lines copied by address)",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/s6-guard-D-S.txt"
+}
+[16] {
+ "claim": "available() is true only when CPUID leaf 7 reports AMX-BF16 and AMX-TILE (EDX bits 22 and 24), the OS enabled the tile state, the process got the permission, and TRON_AMX_DISABLE is not 1. Source and listing agree. So source and listing support 'the AMX page code never runs on a CPU without AMX'. They do not support 'no instruction of the branch runs': the guard instructions run on every CPU.",
+ "evidence": "amx_attn.cpp 83-93: 'const char* off = std::getenv(\"TRON_AMX_DISABLE\"); ... if (!((d >> 22) & 1) || !((d >> 24) & 1)) return false; ... if ((xlo & (3u << 17)) != (3u << 17)) return false; return syscall(SYS_arch_prctl, ARCH_REQ_XCOMP_PERM, xfeature_xtiledata) == 0;' ; 106 'static const bool ok = detect_and_request();'. Listing D of detect_and_request: '1a4e124: mov eax,0x7' '1a4e12b: cpuid' '1a4e12d: not edx' '1a4e12f: test edx,0x1400000' '1a4e135: jne 1a4e168' ; '1a4e13b: xgetbv' '1a4e140: test eax,0x60000'.",
+ "kind": "measured",
+ "command": "objdump -d --no-show-raw-insn -M intel --start-address=0x1a4e0b0 --stop-address=0x1a4e171 <build D>",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/s6-available-D.txt"
+}
+[17] {
+ "claim": "That the AMD CPU of the test machine (AMD EPYC 9654) has no AMX is a statement of the earlier records. I found no stored CPU flag line or AMX visit counter for it.",
+ "evidence": "exec/amd-regress-20261127/README.md:109 '`USE_HW_ATTN` are not set. The AMD CPU has no AMX, and the models take their default' ; :31 '2 x AMD EPYC 9654 96-Core Processor'. grep for amx_tile, amx_bf16 and a flags line in the result folders of 2026-11-27 to 2026-12-02 found no file.",
+ "kind": "read from record",
+ "command": "grep -n -i -E \"no AMX|EPYC\" exec/amd-regress-20261127/README.md ; grep -rl -i -E \"amx_tile|amx-tile|amx_bf16\" exec/results/amd-regress-20261127 exec/results/amd-fix-20261128 exec/results/pr5022-bisect-20261202/andoria-07",
+ "file": "/home/jhan/workspace/intel-AMX/exec/amd-regress-20261127/README.md"
+}
+[18] {
+ "claim": "Contradiction with the record (README lines 878 to 880, 'Neither change acts through instructions that run ... The gate line adds a branch that never runs on the AMD CPU'): the gate line also changes instructions that run on the AMD CPU. The loop per key token of the AVX path has 208 instructions in build S against 204 in build C, with 24 against 23 stack slot accesses. The dot-product block is equal (23 instructions). The guard adds 1 call per function call and 2 tests per query token and page.",
+ "evidence": "s3-kernel-pair-C-S.txt (the record's tool on the pair C, S): 'CHECK dot-product block, address operands and general registers masked: equal (23 and 23 instructions)' ; 'build C, loop per key token: +0xf6e to +0x135c, 204 instructions (7 of them padding), 23 read or write a stack slot' ; 'build S, loop per key token: +0x168e to +0x1a98, 208 instructions (7 of them padding), 24 read or write a stack slot' ; 'CHECK loop per key token, stack slot accesses: build S has +1 against build C (MORE)' ; 'whole kernel, every memory operand and general register masked: 1632 of 1771 (build C) and 2328 (build S) instructions equal'. s3-token-loop-diff-C-S.txt: 'difference of the loop, every memory operand and general register masked: 34 lines removed, 38 lines added'.",
+ "kind": "measured",
+ "command": "python3 -B exec/pr5022-bisect-20261202/kernel-pair.py --a C=<build> --b S=<build> --cells G --show 30 ; python3 -B s3-token-loop-diff.py C=<build> S=<build>",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/s3-kernel-pair-C-S.txt"
+}
+[19] {
+ "claim": "The record's separation of 'place' from 'code' for the gate line rests on its fixed-place runs, not on the listing: the commit before the PR with no code change, moved to the slow stack place, gave the loss.",
+ "evidence": "README.md:681 '| C to V | -3.40 % | -3.90 to -2.90 | 0.24 | 4 | -3.14 -3.30 -3.69 -3.49 | \"loss\" |' ; :683 '| K to D | +0.19 % | +0.06 to +0.32 |' ; :885 'No code change at all, with the score array moved to byte 512 by the glibc setting: -3.40 % (pair C to V'",
+ "kind": "read from record",
+ "command": "grep -n \"C to V\\|K to D\\|3.40 %\" exec/pr5022-bisect-20261202/README.md",
+ "file": "/home/jhan/workspace/intel-AMX/exec/pr5022-bisect-20261202/README.md"
+}
+[20] {
+ "claim": "C++ rule: the condition of 'if constexpr' must be a constant expression, and the discarded branch of a template is not instantiated (C++ working draft, section 8.5.2 [stmt.if], paragraph 2). The condition of a constexpr if statement, a constant-expression (static_assert), a constraint and the initializer of a constexpr variable are 'manifestly constant-evaluated' (section 7.7.7 [expr.const.defns], paragraph 1).",
+ "evidence": "[stmt.if]/2: 'If the if statement is of the form if constexpr, the value of the condition is contextually converted to bool and the converted expression shall be a constant expression ([expr.const.const]); this form is called a constexpr if statement. If the value of the converted condition is false, the first substatement is a discarded statement, otherwise the second substatement, if present, is a discarded statement. During the instantiation of an enclosing templated entity ([temp.pre]), if the condition is not value-dependent after its instantiation, the discarded substatement (if any) is not instantiated.' [expr.const.defns]/1: 'An expression or conversion is manifestly constant-evaluated if it is (1.1) a constant-expression, or (1.2) the condition of a constexpr if statement ([stmt.if]), or ... (1.5) the result of substitution into an atomic constraint expression to determine whether it is satisfied ([temp.constr.atomic]), or (1.6) the initializer of a variable that is usable in constant expressions or has constant initialization'",
+ "kind": "external source",
+ "command": "curl -sS -L https://eel.is/c++draft/stmt.if ; curl -sS -L https://eel.is/c++draft/expr.const (HTML tags removed); section numbers from WebFetch of the same pages",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/s8-stmt.if-paragraph2.txt"
+}
+[21] {
+ "claim": "The builds were made with clang 19.1.7, build type RelWithDebInfo, and the option TRON_AMX_DISPATCH=ON. Without that option the whole dispatch code is not compiled.",
+ "evidence": "build/build-s.txt: 'cache: ... CMAKE_BUILD_TYPE:STRING=RelWithDebInfo CMAKE_CXX_COMPILER:STRING=/usr/bin/clang++-19 ... TRON_AMX_DISPATCH:BOOL=ON' ; 'compiler: Ubuntu clang version 19.1.7'. Source: self_attention.hpp 1528 '#ifdef TRON_AMX_DISPATCH' ; CMakeLists.txt:46 'option(TRON_AMX_DISPATCH ... OFF)'.",
+ "kind": "read from record",
+ "command": "head -40 exec/results/pr5022-bisect-20261202/build/build-s.txt",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/build/build-s.txt"
+}
+[22] {
+ "claim": "Hypothesis: the direct pair that the other agent builds (the gate line in the exact PR form on the commit before the PR, against build S) has the same attention function as build S in all 2,328 instructions, because both forms give the same compile-time constant. kernel-pair.py on that pair confirms or rejects it.",
+ "evidence": "Not measured here (the build is made by another agent). Indirect support: build g (PR with the gate in the old form 'model_kv_mul == GROUP_HEADS_4') has the function of build C: 1,771 instructions, frame 9,408, 0 AMX calls.",
+ "kind": "hypothesis",
+ "command": "python3 -B exec/pr5022-bisect-20261202/kernel-pair.py --a S=<build S> --b X=<new build> --cells G",
+ "file": "/home/jhan/workspace/intel-AMX/exec/results/pr5022-bisect-20261202/asm-check-20261203/q1-gate-asm/s3-table.md"
+}
+
+### GAPS
+[0] Debug entries at entry level (DW_TAG_subprogram, DW_TAG_inlined_subroutine) were not dumped: Insufficient data. readelf and objdump 2.38 of this machine do not parse the DWARF 5 of clang 19 (warnings 'Unrecognized form: 0x22', 'DIE at offset 0x62d0429 refers to abbreviation number 1277 which does not exist'). The name table test stands in for it. 'llvm-dwarfdump --name=group_heads_ok --name=shape_ok <build D>' (expected: no entry) and 'llvm-dwarfdump --name=is_dense_amx_page' (expected: an abstract subprogram with inlined entries) would close it.
+[1] Limit of the name table test: a function that was inlined with constant arguments and folded away leaves no debug entry either. In that case no instruction would remain, so the result for the build is the same as case (c). The proof that the compiler must evaluate the calls is the source (all uses are compile-time contexts), not the name table alone.
+[2] That the AMD EPYC 9654 lacks AMX (CPUID leaf 7 EDX bits 22 and 24) is stated in the earlier records, with no stored CPU flag line that I found: Insufficient data in the stored files. 'grep -c amx_tile /proc/cpuinfo' on andoria-07, or the AMX visit counter of the attention path statistics of one stored run, would close it. No test machine was touched.
+[3] Which variables fill the 320 bytes of other slots in the larger frame was not read: Insufficient data. The debug location entries of corr_arr, m_new_arr, sum_arr and of the temporaries in build D (llvm-dwarfdump), or a compile of the one source file with stack layout output, would resolve it.
+[4] Whether the changed run-time instructions of the gate line (loop per key token 208 against 204 instructions, the guard) carry any part of a rate difference cannot be read from a listing: Insufficient data from this task. The record's fixed-place pairs (C to V, C to K, K to D) are the measurements for that; I did not re-read their raw data.
+[5] The direct pair for jhan's question (gate line in the exact PR form on the commit before the PR, against build S) is built by another agent and was not available here. kernel-pair.py on that pair is the measurement.
+[6] Only the copy of the attention function that cell G runs (symbol with Muse_Glimmer and tp4_min512_tensor) was disassembled. Build D has two more copies for other hardware layouts with the same size (0x337d bytes); they were not listed.
+[7] No whole build was disassembled (rule of the task). The statement 'no call to group_heads_ok or shape_ok anywhere in a build' rests on the symbol tables and the debug name table, not on a scan of all call instructions.
+[8] That Catch2 STATIC_REQUIRE is a static_assert unless CATCH_CONFIG_RUNTIME_STATIC_REQUIRE is defined is external knowledge and was not fetched. It concerns the tests only, which are not part of rinzler.
+
+### PAGE TEXT ISSUES
+[0] Page, code panel 'Where the gate takes effect' (note at line 1881) and panel J1 (note at line 175): the note 'eligible() calls shape_ok()'. The word 'calls' reads as a call at run time. Clearer: 'The compiler evaluates eligible() and shape_ok() here, while it compiles. The build holds no instruction and no symbol of them.'
+[1] Page, panel 'Test build with the gate line alone · patches/gate-line.patch on the commit before the PR · 1 code line': it shows '(model_kv_mul == GROUP_HEADS_4 || model_kv_mul == 16)' next to the PR line 'group_heads_ok(model_kv_mul)' with no note, which invites the reading 'the test removed a function call'. Clearer note under the panel: 'The commit before the PR has no group_heads_ok and no GROUP_HEADS_16. So the patch writes the same condition in place. The compiler evaluates both forms while it compiles, and both give true for Muse Glimmer. The pair compares the gate that refuses 16 heads (reference) with the gate that accepts 16 heads (test build). It does not compare a function call with an inline expression.'
+[2] Page, summary text 'Gate line: since PR 5022 shape_ok accepts the shape of Muse Glimmer. So the compiler puts the AMX branch into its attention function, and the stack frame grows from 9,408 to 13,824 bytes. On the AMD CPU the branch never runs.' Clearer: 'Gate line: since PR 5022 the compile-time test shape_ok is true for the shape of Muse Glimmer. So the compiler adds the AMX page code to the attention function of Muse Glimmer: 545 more instructions (1,771 to 2,316), 6 calls to AMX functions, and a stack frame of 13,824 bytes in place of 9,408. The line itself leaves no instruction in the build. On the AMD CPU the AMX page code never runs. Its guard runs: one call of available() per call of the function, and one byte compare plus one pointer test per query token and page.'
+[3] Page, short version and glossary: 'the gate line (1 code line)' and 'It decides at compile time which model shapes get the AMX branch compiled into their attention function.' The second sentence is right, but the reader can still take the line for code of the build. Add: 'The gate line is a test that the compiler runs. It is not code of the build. Its effect is the code that it switches on.'
+[4] Page, section 'What the gate line switches on in the attention function': 'Which local variable takes which part of the 4,416 bytes was not read.' Now read. Proposed text: 'The arrays of the AMX page code need 12,480 bytes (score array 4,096, output array amx_o 8,192, three arrays of 64). The frame grows by 4,416 bytes only. The listing shows why. The compiler puts amx_o at frame byte 1,472, the place of the AVX score array. It puts the AMX score array at frame byte 9,664, the place of the query-vector copies. The two paths never run in the same visit, so they can share. The shared slot at byte 1,472 has 8,192 bytes in place of 4,096 (+4,096 bytes). The other slots take 320 bytes more.'
+[5] Page, same section: 'This is a reading of the source, not a measurement.' (for 'the branch runs only when the packed query is not null'). Now measured in the listing of builds D and S. Proposed: 'The listing shows the guard: the function tests the stored result of available(), sets the packed-query pointer to null when it is false, and jumps to the AVX loop when the pointer is null.'
+[6] Record README.md line 126, block table: '`shape_ok` asks `group_heads_ok` in place of `== GROUP_HEADS_4` (the gate line itself)'. The word 'asks' reads as a call at run time. Clearer: 'the compile-time test `shape_ok` uses `group_heads_ok` in place of `== GROUP_HEADS_4`. The compiler evaluates both. Neither leaves an instruction in a build.'
+[7] Record README.md lines 878 to 880 and the same sentence on the page: 'Neither change acts through instructions that run. ... The gate line adds a branch that never runs on the AMD CPU.' The listing contradicts the first sentence for the gate line. Proposed: 'The second buffer changes no instruction of the attention function. The gate line changes instructions. It adds the AMX page code, which does not run on the AMD CPU. It adds a guard that does run (one call of available() per call, one byte compare and one pointer test per query token and page). And the compiler lays out the AVX loop per key token differently (208 against 204 instructions, the dot-product block is equal). The runs at a fixed stack place separate the place from these instruction changes: the commit before the PR with no code change, moved to the slow place, loses 3.40 %.'
+[8] Record README.md line 385 and the page table of builds, the words 'in, test form': add 'The test form and the PR form are the same compile-time condition (true for 4 and for 16 heads). Only the spelling differs.'
+[9] Page and record use 'the gate line' for three things: the changed line 160, block 1 of the PR (7 lines added, 1 removed, with the helper group_heads_ok and the constant GROUP_HEADS_16), and the one-line test patch. Proposed sentence at first use: 'Gate line = the condition inside shape_ok. Block 1 of the PR writes it with a new helper (7 lines added, 1 removed). The test patch writes it in one line. The compiler gets the same condition from both.'
+
+### TABLES
+### Table 1. Symbols per build (.symtab and .dynsym)
+
+| build | what it is | symbols of group_heads_ok, shape_ok, eligible themselves (.symtab + .dynsym) | .symtab symbols that mention group_heads_ok inside a constraint | of them functions | of them thread-local buffers P |
+|---|---|---|---|---|---|
+| C | commit before the PR | 0 | 0 | 0 | 0 |
+| D | PR 5022 | 0 | 8 | 6 | 2 |
+| S | before + gate line | 0 | 0 | 0 | 0 |
+| T | before + second buffer | 0 | 0 | 0 | 0 |
+| U | before + both | 0 | 0 | 0 | 0 |
+| g | PR without the gate line | 0 | 8 | 6 | 2 |
+| b | PR with one buffer | 0 | 6 | 6 | 0 |
+| n | PR without both | 0 | 6 | 6 | 0 |
+| h | PR without block 3 | 0 | 8 | 6 | 2 |
+| f | PR without block 4 | 0 | 8 | 6 | 2 |
+| m | PR without block 5 | 0 | 8 | 6 | 2 |
+
+.dynsym: 875 symbols per build, 0 with any of the names. .symtab: 138,079 to 138,086 symbols per build.
+
+### Table 2. Attention function of Muse Glimmer per build (copy that cell G runs)
+
+| build | address | size (bytes) | instructions | frame (bytes) | alignment (bytes) | direct calls | calls into tron::amx_attn_h128g4 | AMX instructions | calls to apply_dense_amx_page / is_dense_amx_page | calls to the 3 gate functions | AMX branch in the function | record numbers |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| C | 0x192dd80 | 10,119 | 1,771 | 9,408 | 64 | 36 | 0 | 0 | 0 | 0 | no | equal |
+| S | 0x19377c0 | 13,239 | 2,328 | 13,824 | 64 | 56 | 6 | 0 | 0 | 0 | yes, inlined | equal |
+| T | 0x1935500 | 10,119 | 1,771 | 9,408 | 64 | 36 | 0 | 0 | 0 | 0 | no | equal |
+| U | 0x19377c0 | 13,239 | 2,328 | 13,824 | 64 | 56 | 6 | 0 | 0 | 0 | yes, inlined | equal |
+| D | 0x1931040 | 13,181 | 2,316 | 13,824 | 64 | 55 | 6 | 0 | 0 | 0 | yes, inlined | equal |
+| g | 0x19355c0 | 10,119 | 1,771 | 9,408 | 64 | 36 | 0 | 0 | 0 | 0 | no | equal |
+| n | 0x19355c0 | 10,119 | 1,771 | 9,408 | 64 | 36 | 0 | 0 | 0 | 0 | no | equal |
+| b | 0x1937800 | 13,181 | 2,316 | 13,824 | 64 | 55 | 6 | 0 | 0 | 0 | yes, inlined | equal |
+| h | 0x1937800 | 13,181 | 2,316 | 13,824 | 64 | 55 | 6 | 0 | 0 | 0 | yes, inlined | equal |
+| f | 0x1937840 | 13,207 | 2,320 | 13,824 | 64 | 56 | 6 | 0 | 0 | 0 | yes, inlined | equal |
+| m | 0x1937840 | 13,213 | 2,324 | 13,824 | 64 | 55 | 6 | 0 | 0 | 0 | yes, inlined | equal |
+
+The 6 calls into the namespace: available, begin_region, pack_q_group_128x4, qk_rowmajor_128x4, weights_times_v_128x4, end_region (1 each). Indirect calls or jumps: 0 in every build. Gate effect in instructions: +557 (C to S), +545 (C to D).
+
+### Table 3. Stack frame of the attention function (frame byte = offset from the stack pointer)
+
+| item | build C (gate refuses 16) | builds S and D (gate accepts 16) | change (bytes) |
+|---|---|---|---|
+| frame size | 9,408 | 13,824 | +4,416 |
+| low slots, from byte 0 | 576 | 1,472 | +896 |
+| AVX score array s_pages (4,096 bytes) starts at | 576 | 1,472 | +896 |
+| AMX output array amx_o (8,192 bytes) starts at | not in the function | 1,472 (same place as AVX s_pages) | |
+| slots between the two arrays | 576 (bytes 4,672 to 5,248) | 0 | -576 |
+| AVX query copies dot_q (4,096 bytes) start at | 5,248 | 9,664 | +4,416 |
+| AMX score array s_pages (4,096 bytes) starts at | not in the function | 9,664 (same place as dot_q) | |
+| bytes above dot_q | 64 | 64 | 0 |
+| array region in all | 8,192 | 12,288 | +4,096 |
+| other slots in all | 1,216 | 1,536 | +320 |
+
+Sum of the arrays that the AMX branch declares in the source: 4,096 + 8,192 + 3 x 64 = 12,480 bytes (not 4,416).
+
+### Table 4. Debug name table (.debug_str), entries per build
+
+| name | C | S | D | g |
+|---|---|---|---|---|
+| group_heads_ok (exact) | 0 | 0 | 0 | 0 |
+| shape_ok (exact) | 0 | 0 | 0 | 0 |
+| eligible (exact) or eligible<...> | 0 | 0 | 0 | 0 |
+| linkage names of the three functions | 0 | 0 | 0 | 0 |
+| is_dense_amx_page (control, inlined helper) | 1 | 1 | 1 | 1 |
+| amx_eligible (control, the constexpr variable) | 1 | 1 | 1 | 1 |
+| apply_dense_amx_page<geometry {32, {8, 128}}> (llama-3.1-8b, 4 heads per KV head) | 1 | 1 | 1 | 1 |
+| apply_dense_amx_page<geometry {32, {2, 128}}> (Muse Glimmer, 16 heads per KV head) | 0 | 1 | 1 | 0 |
+| packed_amx_query<...> instantiations | 1 | 2 | 2 | 1 |
+
+### Table 5. Loop per key token of the AVX path (runs on the AMD CPU), record tool kernel-pair.py
+
+| build | instructions | of them padding | read or write a stack slot | dot-product block |
+|---|---|---|---|---|
+| C | 204 | 7 | 23 | 23 instructions |
+| S | 208 | 7 | 24 | 23 instructions, equal to C after masking |
+
+### VERDICTS
+[0] {
+ "claim": "Source, both commits: every use of shape_ok, group_heads_ok and eligible in product code (h/ and src/) stands where the language forces evaluation at compile time. Uses that allow run-time evaluation: 0.",
+ "verdict": "confirmed",
+ "how_checked": "Own search: git -C /home/jhan/workspace/tron grep -n -w -E \"shape_ok|group_heads_ok|eligible\" <commit> over the whole repository (122 lines at 67a380d9c0, 103 at 1a7e0b637e), then read every hit under h/ and src/. PR commit: self_attention.hpp 1535-1537 (initializer of 'constexpr bool amx_eligible'), 1743 (static_assert), 1882 (if constexpr); amx_attn_iface.hpp 160 and 175 (inside constexpr functions); requires clauses at iface 198, 238, 252, transpose 47, amx_attn.cpp 125, 145, 184. Before the PR: 1538, 1745, 1881 and iface 150, 165. All other hits are the plain word 'eligible' in comments or unrelated code. Extra search for a second copy of the gate: GROUP_HEADS_4, GROUP_HEADS_16 and HEAD_SIZE_128 are used only in amx_attn_iface.hpp and amx_attn.cpp (v1-other-gate-uses.txt). Count check: 'git grep -E \"shape_ok|group_heads_ok\" | wc -l' gives 3 and 18."
+}
+[1] {
+ "claim": "The gate arguments are compile-time constants: the shape (geometry) is a template parameter.",
+ "verdict": "confirmed",
+ "how_checked": "git show 67a380d9c0:h/tron/models/self_attention.hpp, lines 1732-1742: 'template <attention_geometry geometry> TRON(inline) void apply_dense_amx_page(' and 'constexpr size_t operation_kv_mul = geometry.kv_mul();'. git grep: kv_cache.hpp:201 'constexpr size_t kv_mul() const noexcept {'."
+}
+[2] {
+ "claim": "Tests and other folders hold no run-time use that reaches rinzler. The patches of the 9 test builds add no use of the three functions.",
+ "verdict": "confirmed",
+ "how_checked": "Own grep of the nine build/build-<tag>.diff files for added or removed lines that name a gate function or change the gate return line (v1-build-diffs.txt): s and u change only the return line of shape_ok to '(model_kv_mul == GROUP_HEADS_4 || model_kv_mul == 16)'; g and n change it back to '== GROUP_HEADS_4'; t, b, h (amx_attn.cpp) and f, m (self_attention.hpp) have no such line. 'git grep -l amx_attn 67a380d9c0' lists 13 files, none under ingest/ or bin/. Tests: STATIC_REQUIRE lines in t/t_amx_numerics.cpp 170-182, requires clauses in t/t_amx_dispatch_dtype.cpp 322, 332, 340. That STATIC_REQUIRE is a static_assert was not checked (tests are not part of rinzler)."
+}
+[3] {
+ "claim": "No build of the 11 (C D S T U g b n h f m) has a symbol of group_heads_ok, shape_ok or eligible itself, in .symtab or in .dynsym.",
+ "verdict": "confirmed",
+ "how_checked": "Own method, no nm: v2_elf_symbols.py reads the section headers, .symtab and .dynsym from each ELF file with python struct. Output v2-elf-symbols-table.md, every one of the 11 rows: own group_heads_ok 0, own shape_ok 0, own eligible<> 0, names with 'shape_ok' 0, names with 'eligible' 0, in .symtab and .dynsym together. The tables are not stripped: 139,020 to 139,027 .symtab entries per build, of them 80,129 local in build C; .dynsym 876 entries. The first agent's counts (138,079 to 138,086 and 875) are the nm counts of the same tables: the difference is a constant 941 entries (section and file entries, the null entry), not an error.",
+ "correction": "For the builds C, S, T, U the statement about group_heads_ok is empty: their source has no group_heads_ok (commit before the PR; gate-line.patch writes the condition in place). The function exists in the source of D, g, b, n, h, f, m and of the new build j."
+}
+[4] {
+ "claim": "The name group_heads_ok appears in symbol names only inside the constraint of OTHER functions: 8 symbols in D, g, h, f, m (6 kernel functions and 2 thread-local buffers P), 6 in b and n, 0 in C, S, T, U.",
+ "verdict": "confirmed",
+ "how_checked": "v2-elf-symbols-table.md, column 'names with group_heads_ok (FUNC / TLS / other)': D 8 (6/2/0), g 8 (6/2/0), h 8 (6/2/0), f 8 (6/2/0), m 8 (6/2/0), b 6 (6/0/0), n 6 (6/0/0), C, S, T, U 0. v2-group_heads_ok-names.txt: in every such name the text stands after '...ILm4EQclL_ZNS0_14' or '...ILm16EQclL_ZNS0_14' (the encoding of a requires clause), and none starts with the own name _ZN4tron15amx_attn_h128g414group_heads_okE. The two TLS symbols have 2,048 bytes each."
+}
+[5] {
+ "claim": "No call instruction of a build can have group_heads_ok or shape_ok as its target. In the attention function of Muse Glimmer of all 11 builds the count of direct calls or jumps to the three functions is 0, and the function has no indirect call or jump.",
+ "verdict": "confirmed",
+ "how_checked": "Own listing: v3_attn.py runs objdump -d in AT&T syntax over one address range per copy (addresses from my ELF read) for ALL 3 copies of the function in each of the 11 builds (33 ranges; the first agent listed 1 copy per build). v3-attn-table.txt, every one of the 33 lines: 'indirect 0 out-jumps 0 gate calls 0 helper calls 0 bad 0'. The whole-build statement rests on the missing symbols and on build j (see extra findings): a build with the function group_heads_ok in the exact PR form holds the bytes 'group_heads_ok' in no section."
+}
+[6] {
+ "claim": "The numbers of the record for the attention function of Muse Glimmer are confirmed. C, T, g, n: 1,771 instructions, frame 9,408 bytes. S, U: 2,328 and 13,824. D, b, h: 2,316 and 13,824. f: 2,320. m: 2,324. Frame alignment 64 bytes in all.",
+ "verdict": "confirmed",
+ "how_checked": "v3-attn-table.txt (own script, AT&T listing): 'C tp4_min512_tensor addr 0x192dd80 size 10119 ins 1771 frame 9408 align 64'; 'S ... 0x19377c0 size 13239 ins 2328 frame 13824 align 64'; 'D ... 0x1931040 size 13181 ins 2316 frame 13824 align 64'; T, g, n as C; U as S; b and h as D; 'f ... size 13207 ins 2320'; 'm ... size 13213 ins 2324'. The two other copies of each build (hardware layouts tp2_min1k_tensor and dtensor) give the same numbers."
+}
+[7] {
+ "claim": "The AMX branch is part of the attention function exactly in the builds whose gate accepts 16 heads (S, U, D, b, h, f, m), and absent in C, T, g, n. With the branch: 6 direct calls into tron::amx_attn_h128g4 and 55 or 56 direct calls in all. Without it: 0 such calls, 36 direct calls, and available() is not called.",
+ "verdict": "confirmed",
+ "how_checked": "v3-ns-calls.txt from my listings: build D 'direct calls 55; calls into the namespace: available 1, begin_region 1, pack_q_group_128x4<16> 1, qk_rowmajor_128x4<16> 1, weights_times_v_128x4<16> 1, end_region 1'; S and U 56 calls with the same 6 names (no template form); b, h 55; f 56; m 55; C, T, g, n 'direct calls 36; calls into the namespace: {}'. Whole-build check without symbols (v13_available_callers.py, byte scan of .text for 0xE8 calls of available()): 9 call sites in C and g, 12 in D and S, so the gate adds exactly 3, one per copy of the function."
+}
+[8] {
+ "claim": "The attention function itself holds no AMX instruction in any build.",
+ "verdict": "confirmed",
+ "how_checked": "v3-attn-table.txt: 'amx ins 0' and 'bad 0' in all 33 ranges (mnemonics tile*, tdp*, ldtilecfg, sttilecfg; objdump 2.38 decoded every instruction)."
+}
+[9] {
+ "claim": "apply_dense_amx_page and is_dense_amx_page are not functions of their own in any build. They are inlined into the attention function.",
+ "verdict": "confirmed",
+ "how_checked": "v2-elf-symbols-table.md: .symtab names that contain apply_dense_amx_page 0, is_dense_amx_page 0, packed_amx_query 0, in all 11 builds. Source: 'TRON(inline)' at self_attention.hpp 1709 and 1733; h/common/attributes.hpp:78 '#define tron_inline inline __attribute__((always_inline))'. Listing D holds both kernel calls inside the function: '193201b: call 1a4d400 <..qk_rowmajor_128x4ILm16E..>' and '1933898: call 1a4dbb0 <..weights_times_v_128x4ILm16E..>'."
+}
+[10] {
+ "claim": "Debug information exists in the builds (RelWithDebInfo, clang 19.1.7). The debug name table (.debug_str) of the builds C, S, D and g has no entry for group_heads_ok, shape_ok or eligible, and has entries for functions that are inlined into run-time code.",
+ "verdict": "confirmed",
+ "how_checked": "Own method and wider: v7_bytes.py searches EVERY section of ALL 11 builds for the name bytes, with compressed sections expanded by zlib (v7-bytes-summary.txt). Bytes 'shape_ok': 0 sections in every build. Bytes 'group_heads_ok': only .strtab and .debug_str of the 7 PR-based builds, and every .debug_str entry is a linkage name of a kernel function (pack_q_group_128x4, qk_rowmajor_128x4, weights_times_v_128x4, transpose_scores). Exact entries in build D: shape_ok 0, group_heads_ok 0, eligible 0, query_scalar_ok 0; controls is_dense_amx_page 1, amx_eligible 1, available 1, detect_and_request 1. The word 'eligible' stands in 19 entries, all other names (amx_eligible, hw_eligible, model_shape_is_hwattn_eligible ...). readelf -p .comment of build D: 'Ubuntu clang version 19.1.7', 'Linker: Ubuntu LLD 19.1.7'. 'readelf -p .debug_str' of binutils 2.38 gave no output on these builds, so python was needed."
+}
+[11] {
+ "claim": "The debug names show what the gate value switches: apply_dense_amx_page is instantiated for the Muse Glimmer shape {32, {2, 128}} only in builds whose gate accepts 16 heads.",
+ "verdict": "confirmed",
+ "how_checked": "v7-bytes-summary.txt, column of apply_dense_amx_page<> entries, all 11 builds: C, T, g, n have ['{32, {8, 128}}>'] only; S, U, D, b, h, f, m have ['{32, {2, 128}}>', '{32, {8, 128}}>']. The first agent showed 4 builds; the other 7 agree."
+}
+[12] {
+ "claim": "The local arrays that the AMX branch declares need 12,480 bytes for the Muse Glimmer shape (s_pages 4,096, corr_arr, m_new_arr, sum_arr 64 each, amx_o 8,192). The source before the PR has one more, 'tensor<operation_head_size> scratch' of 512 bytes. The sum does not equal the frame growth of 4,416 bytes.",
+ "verdict": "partly wrong",
+ "how_checked": "Source lines read at both commits: 1758-1759, 1769-1770, 1791 (PR) and 1757, 1798 (before): the five sizes are right. Missing object: self_attention.hpp 1548 'std::bitset<max_minibatch_size> amx_packed;' in apply_page_range, under #ifdef TRON_AMX_DISPATCH. max_minibatch_size is 1024 for ingested plugins (ingest/src/TronCpp.hs:300; listing D '19315ec: cmp $0x401,%rax'), so the bitset has 128 bytes. Listing D and S show it at frame bytes 768 to 896: '19315c1: vmovdqa64 %zmm0,0x340(%rsp)' '19315c9: vmovdqa64 %zmm0,0x300(%rsp)' and '1931c9d: mov 0x300(%rsp,%r14,8),%r15' 'bt %r8,%r15'. Build C has no such object. Measured memset in build S: '1938694: mov $0x1000,%edx' 'lea 0x25c0(%rsp),%rdi' 'call memset@plt'.",
+ "correction": "The stack objects that the gate switches on have 12,608 bytes: the 12,480 bytes of apply_dense_amx_page plus the 128-byte bitset amx_packed of apply_page_range. 'Not equal to 4,416' stays true."
+}
+[13] {
+ "claim": "Where the 4,416 bytes come from: amx_o lies at frame byte 1,472, the place of the AVX score array. The AMX score array lies at frame byte 9,664, the place of the query-vector copies dot_q. +4,096 bytes come from the larger shared slot and +320 bytes from the other slots.",
+ "verdict": "confirmed",
+ "how_checked": "Own read of my AT&T listings (v5-kernel-call-arguments.txt, v5-indexed-stack-operands.txt), not kernel-pair.py. Build D before the QK call: '1932013: lea 0x25c0(%rsp),%rdx' (third argument s = frame byte 9,664). Before the PV call: '1933832: lea 0x5c0(%rsp),%r14' ... '193388d: lea 0x25c0(%rsp),%rsi' '1933895: mov %r14,%rcx' (o = frame byte 1,472, exp_rows = 9,664). Same in build S. AVX path: 64 stores of 64 bytes fill 0x5c0 to 0x15c0 in S and D (score array at 1,472) and 0x240 to 0x1240 in C (score array at 576); query loads at 0x25c0(%rsp,%rsi,1) in S and D and 0x1480(%rsp,%rsi,1) in C (9,664 and 5,248). Arithmetic: 576 + 4,096 + 576 + 4,096 + 64 = 9,408 and 1,472 + 8,192 + 4,096 + 64 = 13,824. Slot 1,472 is also used for a 24-byte return value of a book lookup just before the PV call."
+}
+[14] {
+ "claim": "Hypothesis: the 320 bytes of other slots hold the three 64-byte arrays (192 bytes) and 128 bytes of saved values or padding.",
+ "verdict": "partly wrong",
+ "how_checked": "v5-indexed-stack-operands.txt, build D: array accesses with an index register at frame byte 256 (vmovss store, vbroadcastss load), 512 (vmovss, vmovd), 576 (vmovss twice, vfmadd213ss), each inside the AMX page code, and at 768 (the bitset words, 2 uses). Build S: 240, 512, 576 and 768. Build C has none of the four. The 512-byte mask and its 64-byte neighbour, which lie between the two big arrays in build C (frame bytes 4,672 to 5,248), lie at 896 to 1,472 in S and D: 576 + 576 + 320 = 1,472.",
+ "correction": "The 128 bytes are not 'saved values or padding'. They are the bitset amx_packed (frame bytes 768 to 896). Measured: four new stack objects with 3 x 64 + 128 = 320 bytes, which equals the growth of the other slots. Not shown: that no other slot changed its size."
+}
+[15] {
+ "claim": "The run-time guard, build D (same pattern in S): available() is called once per call and its result is kept in a stack byte. Per query token and page the function tests that byte and sets the packed-query pointer to null when it is 0. Then it tests the pointer and the dense-page conditions, and every failed test jumps to the AVX loop.",
+ "verdict": "confirmed",
+ "how_checked": "v6-guard-D.txt from my listing: '1931593: call 1a4e0b0 <available>' '19315d1: mov %dl,0x15(%rsp)' '19315d5: test %dl,%dl' '19315df: je 193163d'; '1931c6c: cmpb $0x0,0x15(%rsp)' '1931c79: je 1931e10'; '1931e10: xor %r9d,%r9d'; '1931eb9: test %r9,%r9' '1931ebc: je 19323e0' '1931ec2: cmp $0x40,%r15d' 'jne 19323e0' ... '1931ef5: jge 19323e0'; '19323e0: vpbroadcastd ...' followed by the 64 stores that fill the AVX score array. Source lines 1538, 1627-1634, 1884 read."
+}
+[16] {
+ "claim": "available() is true only when CPUID leaf 7 reports AMX-BF16 and AMX-TILE (EDX bits 22 and 24), the OS enabled the tile state, the process got the permission, and TRON_AMX_DISABLE is not 1. Source and listing support 'the AMX page code never runs on a CPU without AMX', not 'no instruction of the branch runs'.",
+ "verdict": "confirmed",
+ "how_checked": "Own objdump of 0x1a4e0b0 to 0x1a4e180 in build D (v6-available-D.txt): available() returns a cached byte after a guard check; detect_and_request: 'call getenv@plt' 'cmpb $0x31,(%rax)'; '1a4e124: mov $0x7,%eax' 'xor %ecx,%ecx' 'cpuid' 'not %edx' 'test $0x1400000,%edx' 'jne 1a4e168'; 'xgetbv' 'not %eax' 'test $0x60000,%eax'; 'mov $0x9e,%edi' 'mov $0x12,%edx' 'mov $0x1023,%esi' 'call syscall@plt'. 0x1400000 is bit 22 plus bit 24."
+}
+[17] {
+ "claim": "That the AMD CPU of the test machine has no AMX is a statement of the earlier records. No stored CPU flag line or AMX visit counter was found for it.",
+ "verdict": "partly wrong",
+ "how_checked": "CPU flag line: confirmed missing. The one stored profile (exec/results/amd-regress-20261127/profile-andoria-11-20261128T0648Z.txt, line 166) lists only the flags that the builds need, so it says nothing on AMX. AMX visit counter: stored and read. v6_amx_visits.py sums ready_amx_visits and pending_amx_visits over all .attnstats files under exec/results/amd-regress-20261127, amd-fix-20261128 and pr5022-bisect-20261202/andoria-07 (v6-amx-visits.txt). AMD machines andoria-07 and andoria-11: 3,774 files, AMX visits 0, AVX visits 2,574,711,644,502. Rows of the bisect folder on andoria-07, cell G, arms D, S, U, b, f, h, m (builds with the AMX page code): AMX visits 0, AVX visits 198,545,022 each. The one Intel file (delphi-3b35, arm Y): AMX visits 86,167,848, so the counter works.",
+ "correction": "'On the AMD CPU the AMX page code never runs' is measured for every run that stored attention statistics: 0 AMX visits in 3,774 files. Runs without statistics (the counted passes) are covered by the same builds and the CPUID test, not by a counter. A stored 'grep amx /proc/cpuinfo' line is still missing."
+}
+[18] {
+ "claim": "Contradiction with the record (README lines 878 to 880): the gate line also changes instructions that run on the AMD CPU. The loop per key token of the AVX path has 208 instructions in build S against 204 in build C, with 24 against 23 stack slot accesses; the dot-product block is equal. The guard adds 1 call per function call and 2 tests per query token and page.",
+ "verdict": "partly wrong",
+ "how_checked": "Record text read: README 878-880 'Neither change acts through instructions that run. ... The gate line adds a branch that never runs on the AMD CPU.' Loop counts from my own script on my own listings (v3_token_loop.py, v3-token-loop-C-S.txt): 'build C: loop per key token +0xf6e to +0x135c: 204 instructions, 7 of them padding, 23 read or write a fixed stack slot'; 'build S: +0x168e to +0x1a98: 208 instructions, 7 of them padding, 24'; 196 instructions equal in order; the changed ones are register moves and 2 more loads (mnemonic counts C to S: add 12 to 10, lea 5 to 7, mov 47 to 51). These are counts of the compiled loop body, not of executed instructions. The list of what the gate adds outside the AMX page code is incomplete (v6-guard-extra.txt, listing D): after the call of available() and before the test of its result, '19315c1: vmovdqa64 %zmm0,0x340(%rsp)' '19315c9: vmovdqa64 %zmm0,0x300(%rsp)' zero the 128-byte bitset on every call, on every CPU; '19315a6: imul $0x44818,0xe8(%rsp),%rcx' computes the address of the packed-query storage; '1933d9b: cmpb $0x0,0x15(%rsp)' tests the byte again before end_region at the exit.",
+ "correction": "Per call of the attention function the gate adds on every CPU: 1 call of available(), a zero fill of 128 bytes (2 stores of 64 bytes), the address of the packed-query storage, 1 byte store, and 1 byte compare at the exit. Per query token and page: 1 byte compare and 1 pointer test. The contradiction with the record stands and is wider than stated."
+}
+[19] {
+ "claim": "The record's separation of 'place' from 'code' rests on its fixed-place runs: C to V -3.40 %, K to D +0.19 %.",
+ "verdict": "confirmed",
+ "how_checked": "Direct read of the JSON (v14-fixed-place-pairs.txt): andoria-07/analysis-fixed.json /cells/G/pairs/C_V/mean = -3.4029765605601474, C_K/mean = -2.952501694254281, K_D/mean = 0.1896286254462587; analysis-search.json C_S/mean = -0.20243113661397583. README lines 681, 683, 885 read. The raw run rates behind the means were not recomputed."
+}
+[20] {
+ "claim": "C++ rule: [stmt.if] paragraph 2 (section 8.5.2) and [expr.const.defns] paragraph 1 (section 7.7.7), sentences as quoted.",
+ "verdict": "confirmed",
+ "how_checked": "Own fetch: curl -sS -L https://eel.is/c++draft/stmt.if and https://eel.is/c++draft/expr.const.defns (external source, current working draft). Text found: 'If the if statement is of the form if constexpr, the value of the condition is contextually converted to bool and the converted expression shall be a constant expression ... the discarded substatement (if any) is not instantiated.' under '8.5.2 The if statement'; 'An expression or conversion is manifestly constant-evaluated if it is (1.1) a constant-expression, or (1.2) the condition of a constexpr if statement ... (1.5) the result of substitution into an atomic constraint expression ... (1.6) the initializer of a variable that is usable in constant expressions' under '7.7.7 Further definitions'. The draft is not the standard edition that the compiler implements; the rule for if constexpr exists since C++17."
+}
+[21] {
+ "claim": "The builds were made with clang 19.1.7, build type RelWithDebInfo, option TRON_AMX_DISPATCH=ON. Without that option the dispatch code is not compiled.",
+ "verdict": "confirmed",
+ "how_checked": "grep -o on build/build-s.txt: 'clang version 19.1.7', 'CMAKE_BUILD_TYPE:STRING=RelWithDebInfo', 'TRON_AMX_DISPATCH:BOOL=ON'. readelf -p .comment of build D: clang 19.1.7, LLD 19.1.7. Source: '#ifdef TRON_AMX_DISPATCH' at self_attention.hpp 1528, 1628, 1873; CMakeLists.txt:46 default OFF. Added: the preset 'deb' of CMakePresets.json (lines 57-69), which builds the released package, also sets TRON_AMX_DISPATCH ON and RelWithDebInfo."
+}
+[22] {
+ "claim": "Hypothesis: the direct pair (gate line in the exact PR form on the commit before the PR, build j, against build S) has the same attention function as build S in all 2,328 instructions.",
+ "verdict": "confirmed",
+ "how_checked": "Build j exists now and was read. sha256sum: build S and build j both 891c56b0df0fb46918a507b2f88d66e5c93ae1ee2cef8c758fb0626d6bf106e0 (155,342,768 bytes). v9_sections_S_j.py: 47 sections in both, every section equal after expansion, .text (36,092,688 bytes), .symtab, .debug_info (135,010,883 bytes), .debug_line and .debug_str included; the 3 copies of the attention function equal (13,239 bytes each). The source difference of build j was read (q1-gate-build/build/build-j.diff: constant GROUP_HEADS_16, function group_heads_ok, return line 'group_heads_ok(model_kv_mul)'). Its ninja step times are real compile times (runtron.cpp.o 20.9 s), so the equal result is not a reused object.",
+ "correction": "Stronger than the hypothesis: the whole build is equal byte for byte, not only the attention function."
+}
+[23] {
+ "claim": "page_text_issues: the listed page and record texts are quoted from the result page that jhan read.",
+ "verdict": "partly wrong",
+ "how_checked": "Both local page copies were searched after tag removal (v11-page-quotes.txt). The copy muse-glimmer/pr5022-bisect/pr5022-bisect.html says 'Version of 2026-12-03 07:48 UTC' and holds jhan's quote 'second P : thread-local block 14,449 -> 16,497 bytes'. The copy exec/results/pr5022-bisect-20261202/page/live-1796271548-ef72.html says 'This version: 2026-12-03 04:18 UTC'. Counts in the 07:48 version: 'eligible() calls shape_ok()' 2, 'On the AMD CPU the branch never runs' 1, 'Which local variable takes which part of the 4,416 bytes was not read' 1, 'This is a reading of the source, not a measurement' 1, 'It decides at compile time which model shapes get the AMX branch compiled into their attention function' 1; 'Where the gate takes effect' 0, 'the gate line (1 code line)' 0, 'test form' 0, 'instructions that run' 0, 'acts through' 0.",
+ "correction": "Four items quote the older 04:18 version or the record, not the page that jhan read. (1) The panel title 'Where the gate takes effect' and the short-version words 'the gate line (1 code line)' exist only in the 04:18 version. (2) The 07:48 summary reads 'So the compiler puts the AMX branch into its attention function. On the AMD CPU the branch never runs.' without the frame sentence. (3) 'Neither change acts through instructions that run' is in the README (878) only, on neither page copy. (4) 'in, test form' is in the README (384) only; the 07:48 page uses the footnote 'Block 1 as one changed line, without the constant GROUP_HEADS_16 and the function group_heads_ok of the PR'. The proposed guard sentence must also name the 128-byte zero fill per call."
+}
+
+### ANSWER SOUND: False
+### CORRECTED ANSWER
+Status: the conclusion of the first agent stands (case c). Four details are corrected, each marked [corrected]. One point is new and decides the question directly, marked [new].
+
+Case (c) holds. The compiler evaluates shape_ok and eligible while it compiles, in all 11 builds. The same holds for group_heads_ok in the builds whose source has it: the 7 builds made from the PR commit (D, g, b, n, h, f, m) and the new build j. [corrected] The source of the builds C, S, T, U has no group_heads_ok at all. No instruction of any build computes one of the three functions.
+
+- Not case (a), kept as a function and called. No build has a symbol of the three functions in .symtab (139,020 to 139,027 entries per build, local ones included) or in .dynsym (876 entries). So no call instruction can have them as its target.
+- Not case (b), inlined into run-time code. Every use in product code at both commits stands where C++ demands a compile-time value: an if constexpr condition, a static_assert, the initializer of a constexpr variable, a requires clause. The argument kv_mul (query heads per KV head) is a template constant.
+- No section of any of the 11 builds holds the bytes "shape_ok". The bytes "group_heads_ok" stand only inside the names of other things: 6 kernel functions, 2 thread-local buffers, 8 debug linkage names.
+- [new] Direct test. Build j is the commit before the PR plus the gate line in the exact form of the PR: the constant GROUP_HEADS_16, the function group_heads_ok, and the call group_heads_ok(model_kv_mul). Build j equals build S byte for byte (sha256 891c56b0..., all 47 sections equal, the debug sections included). Build j holds the bytes "group_heads_ok" in no section. So the PR form and the test form are one compile-time condition. The pair C to S compares "the gate refuses 16 heads" with "the gate accepts 16 heads". It does not compare a function call with an inline expression.
+
+What the gate line does change. Its value becomes true for Muse Glimmer. So the compiler builds the AMX page code (apply_dense_amx_page, inlined) into the attention function of Muse Glimmer. The function grows from 1,771 to 2,328 instructions (2,316 in the PR build), gets 6 calls into tron::amx_attn_h128g4 (available, begin_region, pack_q_group_128x4, qk_rowmajor_128x4, weights_times_v_128x4, end_region), and its stack frame grows from 9,408 to 13,824 bytes. All numbers of the record are confirmed, in all 3 copies of the function (one per hardware layout). Between the builds T and U, which differ by the gate line alone, exactly 3 function symbols change size (the 3 copies, 10,119 to 13,239 bytes) and 3 new ones appear (the vector resize of the packed-query storage, 703 bytes each).
+
+The frame. [corrected] The stack objects that the gate switches on have 12,608 bytes, not 12,480: the AMX score array (4,096), the output array amx_o (8,192), three arrays of 64 bytes, and the bitset amx_packed of 128 bytes (std::bitset<1024>, declared in apply_page_range). The frame grows by 4,416 bytes only. The compiler puts amx_o at frame byte 1,472, the place of the 4,096-byte AVX score array (+4,096 bytes). It puts the AMX score array at frame byte 9,664, the place of the query-vector copies. The low slots grow by 320 bytes. [corrected] The listing shows four new objects there with 3 x 64 + 128 = 320 bytes: the three arrays at frame bytes 256, 512 and 576 of build D, and the bitset at 768 to 896. That no other slot changed its size is not shown.
+
+What runs on the AMD CPU. The AMX page code stays behind a run-time guard, and the guard runs. [corrected] Per call of the attention function, on every CPU: 1 call of available(), a zero fill of the 128-byte bitset (2 stores of 64 bytes), the address of the packed-query storage, 1 byte store, and 1 byte compare at the exit. Per query token and page: 1 byte compare and 1 pointer test. The compiler also lays out the AVX loop per key token differently: 208 instructions in build S against 204 in build C, 24 against 23 stack slot accesses, the dot-product block equal. These are counts of the compiled loop, not of executed instructions. So the record sentence "the gate line adds a branch that never runs" is too strong. Whether these instructions cost time cannot be read from a listing. The record's fixed-place pair answers that part: the commit before the PR with no code change, moved to the slow stack place, loses 3.40 % (pair C to V).
+
+[corrected] "The AMX page code never runs on the AMD CPU" is measured, not only read from the record. The stored attention statistics of the AMD machines hold 0 AMX visits in 3,774 files, against 2.57 x 10^12 AVX visits. The arms D, S, U, b, f, h, m on andoria-07 have 0 AMX visits against 198,545,022 AVX visits each. The one Intel file (delphi-3b35) has 86,167,848 AMX visits, so the counter works.
+
+Scope. The 11 builds are our builds (2 models, with a symbol table). The nightly builds (all models) are stripped: no .symtab and no debug sections. For them the evidence is weaker: 0 gate names in .dynsym, no gate name bytes in any section, the same build options in the package preset (RelWithDebInfo, TRON_AMX_DISPATCH ON), and the C++ rule, which does not depend on the compiler options.
+
+### EXTRA FINDINGS
+[0] Build j decides jhan's question directly. Build j = commit before the PR + the gate line in the exact PR form (constant GROUP_HEADS_16, function group_heads_ok, call). It is equal to build S byte for byte: sha256 891c56b0df0fb46918a507b2f88d66e5c93ae1ee2cef8c758fb0626d6bf106e0 for both, all 47 sections equal. The bytes 'group_heads_ok' and 'shape_ok' stand in no section of build j.
+[1] The equal debug sections of S and j close the first agent's gap on debug entries by another route. The declaration of shape_ok is at line 149 of the header in build S and at line 153 in build j, and group_heads_ok exists in the source of build j only. A debug entry of either function would make .debug_info or .debug_str differ. Both are equal (135,010,883 and 108,354,212 bytes). llvm-dwarfdump is no longer needed for this point.
+[2] Not seen by the first agent: 'std::bitset<max_minibatch_size> amx_packed' (self_attention.hpp 1548, 128 bytes for Muse Glimmer) stands under #ifdef TRON_AMX_DISPATCH, outside 'if constexpr (amx_eligible)' and outside 'if (amx_on)'. With the gate true its zero fill runs on every call of the attention function on every CPU: listing D '19315c1: vmovdqa64 %zmm0,0x340(%rsp)' '19315c9: vmovdqa64 %zmm0,0x300(%rsp)', between the call of available() and the test of its result. Build C has no such stores. Hypothesis, not measured: the cost is small against one call (2 stores against 64 stores per page visit for the AVX score array). The fixed-place pairs of the record are the measurement.
+[3] Stored measurement that the first agent reported as missing: 3,774 attention statistics files of andoria-07 and andoria-11 hold 0 AMX visits and 2,574,711,644,502 AVX visits (v6-amx-visits.txt). In the bisect folder the arms D, S, U, b, f, h, m have 0 AMX visits against 198,545,022 AVX visits each. One file from delphi-3b35 has 86,167,848 AMX visits.
+[4] All 3 copies of the Muse Glimmer attention function were listed in each of the 11 builds (hardware layouts tp4_min512_tensor, tp2_min1k_tensor, dtensor). The numbers are equal in the 3 copies of a build. This closes the first agent's gap 'only the copy that cell G runs was disassembled'.
+[5] What else the gate line changes in a build, by symbol names and sizes (builds T and U, which differ by the gate line alone; v12-symdiff-T-U.txt): 3 function symbols change size (the 3 copies, 10,119 to 13,239 bytes), 3 function symbols are new (std::vector<...amx_qpack_slot>::_M_default_append for Muse Glimmer, 703 bytes each), no thread-local symbol changes. A function with equal size and other bytes would not show in this check.
+[6] Whole-build scan without symbols (v13_available_callers.py finds available() by the bytes of its CPUID test and counts the 0xE8 calls of it in .text; the address found equals the .symtab address in the 4 builds tested): 9 calls in C and g, 12 in D and S. The gate adds exactly 3 calls, one per copy.
+[7] The nightly builds (2026.11.25-73ab1891 before the PR, 2026.11.26-d78690db with it, under /home/jhan/workspace/ai-runs/amd-regress-20261127-debs/unpacked) are stripped: 31 sections, no .symtab, no .debug_info, no .comment. The statement 'no symbol in all 11 builds' does not cover the builds that the nightly test runs. Checked on them: .dynsym 876 entries with 0 gate names; bytes 'group_heads_ok', 'shape_ok', '8eligibleI' in no section; 'TRON_AMX_DISABLE' once in .rodata, so the AMX code is compiled in. The same byte scan gives 124 calls of available() before the PR and 130 with it. Six commits lie between the two nightly builds, so the +6 is not attributed to PR 5022 alone. Hypothesis: 6 copies of attention functions of shapes with 16 query heads per KV head; a build of 1a7e0b637e and 67a380d9c0 with all models and a symbol table would show it.
+[8] Looked at and found without effect: the packed-query storage 'std::vector<amx_qpack_slot> amx_qpack' is a member of attn_accum under #ifdef TRON_AMX_DISPATCH for every shape (self_attention.hpp 283). So the gate line does not change the layout of that heap object. No second copy of the gate exists: GROUP_HEADS_4, GROUP_HEADS_16 and HEAD_SIZE_128 are used only in amx_attn_iface.hpp and amx_attn.cpp.
+[9] The first agent's page_text_issues mix two page versions. The stored copy exec/results/pr5022-bisect-20261202/page/live-1796271548-ef72.html is the version of 04:18 UTC. jhan's quotes match the version of 07:48 UTC (muse-glimmer/pr5022-bisect/pr5022-bisect.html). A page edit must take its anchors from the 07:48 version: the note 'eligible() calls shape_ok()' at lines 175 and 1881, the summary 'Gate line: since PR 5022 shape_ok accepts the shape of Muse Glimmer. So the compiler puts the AMX branch into its attention function. On the AMD CPU the branch never runs.', the panel 'Test build with the gate line alone', the sentences 'Which local variable takes which part of the 4,416 bytes was not read.' and 'This is a reading of the source, not a measurement.' The live artifact itself was not read; the match with jhan's quotes is the evidence for the version.
+[10] Wording that could mislead: 'Case (c) holds for group_heads_ok ... in all 11 builds'. In the builds C, S, T, U the function does not exist in the source. And 'the loop per key token has 208 against 204 instructions' is a count of the compiled loop body; how many of them one pass executes was not measured.
+[11] Work time of the verifier: 2026-12-03 23:20 to 23:38 UTC (date -u on the agent machine). Nothing was built, no test machine was touched, nothing was posted.

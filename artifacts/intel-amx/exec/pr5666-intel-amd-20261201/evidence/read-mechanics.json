@@ -1,0 +1,437 @@
+{
+ "summary": "The attention kernel runs only on pool worker threads that std::thread creates with default attributes, so the C library alone places their stacks. For one program file the address modulo 4,096 of a kernel local is fixed arithmetic: page-aligned stack top, minus sizeof(struct pthread) (2,496 bytes), minus the static TLS area rounded up to 64 (TLS block of the program + TLS blocks of the libraries loaded at start + 1,152 + the glibc setting), minus 200 bytes of glibc and libstdc++ frames, minus fixed caller frames (1,248 bytes for Muse Glimmer, 1,072 for llama-3.1-8b), minus the kernel frame. No term reads the CPU, the kernel version, the stack size limit or address randomization; what can differ between two machines is a library file with a TLS segment, the C library build, and the environment (GLIBC_TUNABLES, LD_PRELOAD, LD_AUDIT). With constants read on the agent machine this arithmetic reproduces all 14 stored position measurements of andoria-07 and andoria-11 (5 rinzler files, 2 kernels, 4 glibc settings), and a test program plus an emulation of the library lists of rinzler and runtron confirm it on the agent machine. So for Q1 the same program file is expected at the same offsets on the Intel machine and on the AMD machines; this is measured on AMD only and computed for Intel, because the files hold no position measurement of a tron program on delphi-3b35 (the sampler runs of the coordinator had not run at 20:41 UTC). At the PR head the Muse Glimmer kernel aligns its frame to 4,096 bytes, so s_pages and dot_q lie at offset 2,304 on every machine by construction (stack pointer 0 measured on AMD for builds S and F); llama-3.1-8b keeps plain locals. rinzler and runtron of one build are different program files for this question: TLS blocks of 16,497 and 10,384 bytes and different library lists put the arrays of build M at 3,968 in rinzler (measured on AMD) and at 1,984 in runtron (computed). The rule fitted earlier on rinzler, (64 - TLS rounded - frame), is 128 bytes off for runtron. All stored Intel speed runs of the fix work used runtron and all AMD position and speed runs used rinzler. libtron is linked statically, built once with explicit AVX-512 flags and no -march, and the files have no IFUNC symbols; the dotter loop is the same machine code on both CPUs, and AMX is chosen at run time per page visit for full dense pages only. Not established here: the positions on the Intel machine, the TLS headers of the libraries on the test machines, and everything of Q2 except two exploring leads.",
+ "facts": [
+  {
+   "id": "T1",
+   "kind": "documented",
+   "claim": "The pool worker threads that run the attention kernel are std::thread objects with default attributes. thread_pool holds std::vector<std::thread> workers and its constructor calls workers.emplace_back(&thread_pool::do_work, this, i, thread_name) per worker (default thread name 'worker'). The shared pool app_pool() has app_get_num_cpus() - 1 workers. The tron tree sets no thread attribute, no stack size and no own stack memory: grep over h/ and src/ finds 0 uses of pthread_attr, setstacksize, sigaltstack, setrlimit, RLIMIT_STACK and alloca(. grep over h/, src/, packaging/, bin/, config/, rust/ and GNUmakefile finds 0 uses of GLIBC_TUNABLES, LD_PRELOAD, LD_AUDIT, MALLOC_CONF and LimitSTACK.",
+   "source": "/home/jhan/workspace/ai-runs/pr5666-review-20261130/tron/h/tron/threading.hpp:642-654 (emplace_back at 647), 710-718 (do_work, task() at 716), 721, 745-759 (pool size at 754-755)",
+   "machine": "n/a (source at PR head 31d665ab90)",
+   "program_file": "n/a",
+   "recomputed": "grep run on 2026-12-01: 0 hits for every pattern"
+  },
+  {
+   "id": "T2",
+   "kind": "documented",
+   "claim": "On the agent machine std::thread::_M_start_thread of libstdc++ calls pthread_create with a NULL attribute (xor esi,esi) and the start routine at 0xdc240 (execute_native_thread_routine). That routine has a fixed frame of 24 bytes (push rbp, push rbx, sub rsp,0x8) and calls _M_run through the vtable (call [rax+0x10]).",
+   "source": "objdump -d of /usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.30 at 0xdc310-0xdc335 and 0xdc240-0xdc264 (package libstdc++6 12.3.0-1ubuntu1~22.04.3, build id eb0991e99bf8c31e942757ab71a6266bffb30e1f, sha256 ff0825e113603c38)",
+   "machine": "agentsrv container claude-dev-eros",
+   "program_file": "n/a",
+   "recomputed": "no"
+  },
+  {
+   "id": "T3a",
+   "kind": "documented",
+   "claim": "glibc 2.35 source: a thread with a NULL attribute gets the default stack size, which is the RLIMIT_STACK value at process start rounded up to the page size (2 MiB when the limit is unlimited), and a guard of one page. The stack block comes from mmap with stack size + guard size bytes. The thread descriptor is put at the top: pd = (mem + size - sizeof(struct pthread)) & ~(static TLS alignment - 1).",
+   "source": "/tmp/claude-0/-home-jhan-workspace-intel-AMX-muse-glimmer/bcce4ec2-7119-4cba-beb7-37dbeb925f9a/scratchpad/evidence-map/glibc-src/sysdeps_nptl_pthread_early_init.h:33-54; .../glibc-src/nptl_allocatestack.c:234, 336, 347-354, 370, 382-384; .../glibc-src/sysdeps_x86_nptl_pthreaddef.h:19 (upstream tag glibc-2.35, fetched 2026-12-01 from raw.githubusercontent.com/bminor/glibc; not the Ubuntu source package)",
+   "machine": "n/a",
+   "program_file": "n/a",
+   "recomputed": "no"
+  },
+  {
+   "id": "T3b",
+   "kind": "exploring",
+   "claim": "Measured stack sizes. Test program on the agent machine at ulimit -s 8192: every thread has an 8,388,608-byte stack and a 4,096-byte guard. Engine 0 of run G__M__p6901 on andoria-11 (rinzler build M): 94 anonymous mappings of 8,388,608 bytes directly above a 4,096-byte inaccessible mapping, and 7 of 4,194,304 bytes. The README of the fix work states for an engine on andoria-07: all 70 sampled workers have 8 MiB stacks with a 4 KiB guard, 94 such stacks and 7 stacks of 4 MiB.",
+   "source": "/home/jhan/workspace/intel-AMX/exec/results/amd-fix-20261128/andoria-11/l2/logs/G__M__p6901.0-2.maps; /home/jhan/workspace/intel-AMX/exec/amd-fix-20261128/README.md:220-229; .../scratchpad/evidence-map/mech/tlsprobe-raw-output.txt",
+   "machine": "andoria-11, andoria-07, agentsrv",
+   "program_file": "build M rinzler b2f272b7a728b502 (andoria-11)",
+   "recomputed": "counted the mappings of the stored maps file with a script: (8388608, 4096) 94 times, (4194304, 4096) 7 times"
+  },
+  {
+   "id": "T4",
+   "kind": "documented",
+   "claim": "Call chain in the source. Muse Glimmer (generated plugin): thread entry -> thread_pool::do_work (threading.hpp:710) -> task() (716) -> the lambda that run() enqueues to every pool worker (plugin header:1455) -> run_main_help (10449), which calls outer_state.run_attention_job<geometry, N> only for worker_ix >= n_workers (10486-10491) -> model::state::run_attention_job (model.hpp:2579, 2553) -> self_attention::state::run_attention_job (self_attention.hpp:884) -> run_sections (1265; called at 925 for the ready pages and at 936 for the pending pages) -> apply_page_range (1570; its only call site is 1283) -> apply_page_tok (1948; its only call site is 1750; TRON(inline) = inline always_inline), which declares s_pages (2017-2018) and dot_q (2034-2041). llama-3.1-8b: the lambda of run() (llama.hpp:668-673) -> run_attention_worker (815) -> run_attention_job (828) -> the same functions. At the base commit d78690dbf6 both arrays are plain locals (lines 1897 and 1911 of that version).",
+   "source": "/home/jhan/workspace/ai-runs/pr5666-review-20261130/tron/h/tron/threading.hpp:710-718; /home/jhan/workspace/ai-runs/amd-fix-20261128-build/swd-m/gen/src/tron/h/tron/plugins/ingested_meta_models_Muse_Glimmer_30B.hpp:1454-1458, 10449, 10486-10491; .../tron/h/tron/plugins/llama.hpp:668-673, 815-830; .../tron/h/tron/models/model.hpp:2553-2567, 2579-2590; .../tron/h/tron/models/self_attention.hpp:884, 925, 936, 1265, 1283, 1570, 1750, 1948, 2014-2041; .../tron/h/common/attributes.hpp:78; git -C .../tron show d78690dbf6:h/tron/models/self_attention.hpp lines 1897, 1911",
+   "machine": "n/a",
+   "program_file": "n/a",
+   "recomputed": "no"
+  },
+  {
+   "id": "T5",
+   "kind": "documented",
+   "claim": "Call chain in the compiled files. Between the entry of std::thread::_State_impl::_M_run and the entry of the kernel lie 1,248 bytes for the Muse Glimmer kernel and 1,072 bytes for the llama-3.1-8b kernel. Parts (frame + 8-byte return address): _M_run 0 (it jumps to the thread invoker), thread invoker 88+8, thread_pool::do_work 88+8, std::function invoker of the lambda 24+8, run_main_help 392 + 32 (4 pushed arguments) + 8 [llama-3.1-8b: run_attention_worker 184 + 32 + 8], self_attention run_attention_job 584+8 [llama-3.1-8b: 616+8]. run_sections and the two model.hpp wrappers are inlined. All 52 call sites of run_attention_job in run_main_help and both call sites of the kernel (ready and pending pass) have the same depth. The numbers are equal in rinzler and runtron of build M, in rinzler and runtron of build R, in runtron of builds E and S, and in our rinzler builds X and Y.",
+   "source": ".../scratchpad/evidence-map/mech/chain-m-G.txt, chain-m-L.txt, chain-XY.txt, chain-r.txt (script mech/chain.py on /home/jhan/workspace/ai-runs/amd-fix-20261128-build/swd-{m,r,e,s}/gen/{rinzler,runtron} and /home/jhan/workspace/ai-runs/amd-regress-20261127-debs/unpacked/b35build.{x-73ab1891,y-d78690db}/opt/positron/bin/rinzler)",
+   "machine": "n/a (program files)",
+   "program_file": "builds M, R, E, S, X, Y; rinzler and runtron; M rinzler b2f272b7a728b502: _M_run 0xf20e20, invoker 0xf20e30, do_work 0xf1ff70, lambda invoker 0x191a380, run_main_help 0x191a430, run_attention_job 0x193cdc0, kernel 0x193eac0",
+   "recomputed": "own script: callers found by a scan for call rel32, frames from the prologues, pushes before each call site counted"
+  },
+  {
+   "id": "T6",
+   "kind": "documented",
+   "claim": "No frame on the chain depends on run-time data or on the CPU. In the thread invoker, do_work, the lambda invoker, run_main_help or run_attention_worker, run_attention_job and the kernel, no instruction sets rsp from a register or from memory. The kernel changes rsp only in its prologue (6 pushes, and rsp with a constant, sub rsp with a constant) and in its epilogue. The source has no alloca( in h/ or src/, and the arrays of apply_dense_amx_page that are sized by operation_kv_mul have a compile-time size.",
+   "source": ".../scratchpad/evidence-map/mech/chain-m-G.txt, chain-m-L.txt, chain-r.txt (field 'rsp set from a register: none'); output of .../evidence-map/spmoves.py on the 7 kernels of builds M and R; /home/jhan/workspace/ai-runs/pr5666-review-20261130/tron/h/tron/models/self_attention.hpp:1855-1856, 1883-1884",
+   "machine": "n/a",
+   "program_file": "builds M and R, rinzler and runtron",
+   "recomputed": "own scripts"
+  },
+  {
+   "id": "T7",
+   "kind": "documented",
+   "claim": "Kernel frame at the base commit (build M; equal in rinzler and runtron). Muse Glimmer: push rbp and 5 more pushes (48 bytes), and rsp,-64, sub rsp,0x3600 (13,824 bytes); s_pages at stack pointer + 1,472, dot_q at + 9,664. llama-3.1-8b: and rsp,-64, sub rsp,0x2a00 (10,752 bytes); s_pages at + 2,496; the query vectors are in registers zmm0 to zmm15. So the offset of an array is (align_down_64(entry rsp - 48) - frame + frame byte) modulo 4,096, and it follows the stack pointer at entry. Commit 73ab1891 (build X): frames 9,408 and 10,688 bytes, s_pages at + 576 and + 2,432, dot_q at + 5,248.",
+   "source": "objdump -d of /home/jhan/workspace/ai-runs/amd-fix-20261128-build/swd-m/gen/rinzler at 0x193eac0 and 0x1d20c80 and of .../swd-m/gen/runtron at 0x12d6210, 0x16a8b40, 0x17e4d50; /home/jhan/workspace/intel-AMX/exec/results/amd-fix-20261128/kernel-listing.txt; .../results/amd-fix-20261128/build/kernel-pair-M-S.txt",
+   "machine": "n/a",
+   "program_file": "build M rinzler b2f272b7a728b502 and runtron d96519d5d6d6a06e",
+   "recomputed": "prologues disassembled again; frame bytes taken from the stored listing files"
+  },
+  {
+   "id": "T8",
+   "kind": "documented",
+   "claim": "Kernel frame at the PR head (build R; the kernels equal those of build S instruction for instruction). Muse Glimmer (all 3 copies, rinzler and runtron): and rsp,0xfffffffffffff000, sub rsp,0x6000 (24,576 bytes). s_pages starts at stack pointer + 0x1900 = 6,400 and dot_q at + 0x3900 = 14,592; both are 2,304 modulo 4,096. So the stack pointer inside the kernel is 0 modulo 4,096 and both arrays lie at offset 2,304 whatever the stack pointer at entry is. llama-3.1-8b: unchanged, and rsp,-64, sub rsp,0x2a00, s_pages at + 2,496, equal to build M in 2,258 of 2,258 instructions. The table MEASURED_BF16_WORK_ARRAY_OFFSETS has the one entry kv_mul 16, head size 128, offset 2,304.",
+   "source": "objdump -d of /home/jhan/workspace/ai-runs/amd-fix-20261128-build/swd-r/gen/rinzler at 0x193eee0 (prologue; lea rdx,[rsp+0x1900] at 0x1940a2f; vmovaps zmm0,[rsp+rsi+0x3900] at 0x1940a40), 0x1558af0, 0x11888c0, 0x1d212b0 and of .../swd-r/gen/runtron at 0x12d6630, 0x16a9170; /home/jhan/workspace/intel-AMX/exec/results/amd-fix-20261128/build/kernel-pair-S-R.txt and kernel-pair-M-S.txt; /home/jhan/workspace/ai-runs/pr5666-review-20261130/tron/h/tron/models/self_attention.hpp:248-250, 277-291",
+   "machine": "n/a",
+   "program_file": "build R rinzler ce26770bb0404e8e and runtron c45ccd1fbdb4a1af; runtron of builds E and S checked too (and rsp,-4096; sub rsp,0x6000)",
+   "recomputed": "prologues and the dot-product block disassembled again"
+  },
+  {
+   "id": "T9",
+   "kind": "documented",
+   "claim": "Only pool workers run the kernel. The generated Muse Glimmer plugin calls the attention job only for worker_ix >= n_workers, and the main thread is worker 0. llama.hpp enqueues run_attention_worker to the pool workers n_main_helpers + i. thread_pool::participate_as has no caller in h/tron.",
+   "source": "/home/jhan/workspace/ai-runs/amd-fix-20261128-build/swd-m/gen/src/tron/h/tron/plugins/ingested_meta_models_Muse_Glimmer_30B.hpp:1447-1458, 10486-10491; /home/jhan/workspace/ai-runs/pr5666-review-20261130/tron/h/tron/plugins/llama.hpp:655-673; .../tron/h/tron/threading.hpp:696",
+   "machine": "n/a",
+   "program_file": "n/a",
+   "recomputed": "grep for the call sites"
+  },
+  {
+   "id": "C1",
+   "kind": "documented",
+   "claim": "AMX is selected at run time. amx_attn_h128g4::available() is false when the environment has TRON_AMX_DISABLE equal to '1', when CPUID leaf 7.0 EDX lacks bit 22 (AMX-BF16) or bit 24 (AMX-TILE), when XCR0 lacks bits 17 and 18, or when arch_prctl(ARCH_REQ_XCOMP_PERM, 18) fails. The result is computed once per process. The kernel reads it once per call: amx_on = amx_eligible && available(), and amx_eligible is a compile-time test of the shape (bf16 queries, head size 128, kv_mul 4 or 16). An AMD host fails the CPUID test and runs the dotter loop for every page.",
+   "source": "/home/jhan/workspace/ai-runs/pr5666-review-20261130/tron/src/tron/kernels/amx_attn.cpp:80-94, 98-108; .../tron/h/tron/models/self_attention.hpp:1649-1652, 1663-1674; .../tron/h/tron/kernels/amx_attn_iface.hpp:36-56, 150-176",
+   "machine": "n/a",
+   "program_file": "n/a",
+   "recomputed": "no"
+  },
+  {
+   "id": "C2",
+   "kind": "documented",
+   "claim": "With AMX on, the choice is made per (query token, KV page) visit inside apply_page_tok. The AMX branch (apply_dense_amx_page) takes a visit only when a packed query exists and is_dense_amx_page holds: begin == 0 and end == 64 (all 64 entries of the page are active), the query sees the page, the last token of the page lies in the same visible range, and the page is inside the sliding window. Every other visit runs the dotter loop with s_pages and dot_q: a page with fewer than 64 active entries (the newest page), a page with a range boundary inside, the EAGLE first-token case (begin = 1), a page partly outside the window. The flag 'pending' does not enter the choice: it selects the plan list (pending_kv_plan or ready_kv_plan) and labels the statistics. Pending pages are the pages that get new K and V data in this forward pass, so a pending page takes the AMX branch only when it is full and dense. The AMX branch has its own score array (a second local named s_pages) and the buffer amx_o (8,192 bytes) in the same frame.",
+   "source": "/home/jhan/workspace/ai-runs/pr5666-review-20261130/tron/h/tron/models/self_attention.hpp:1741-1752, 1996-2009, 1824-1835, 1848-1926 (s_pages at 1872, amx_o at 1905), 1278-1279, 1601, 1789; .../tron/h/tron/models/model.hpp:2294-2312; .../tron/h/tron/kernels/amx_attn_iface.hpp:19-34",
+   "machine": "n/a",
+   "program_file": "n/a",
+   "recomputed": "no"
+  },
+  {
+   "id": "C3",
+   "kind": "documented",
+   "claim": "Inside one program file the dotter loop is one piece of machine code for every CPU. apply_page_tok and apply_dense_amx_page are always_inline, so the dotter loop and the AMX branch are in the one compiled function apply_page_range of a model shape, with one frame fixed at compile time. So s_pages and dot_q of the dotter loop have the same addresses with AMX on, with AMX off and on a CPU without AMX. Each model has 3 compiled copies of the kernel, one per hardware layout (tp2, tp4, plain executor), and no copy per CPU. rinzler and runtron of build M have 0 IFUNC symbols and 0 R_X86_64_IRELATIVE relocations. h/ and src/ hold no target_clones, no ifunc and no __builtin_cpu_supports. The dot-product loop holds no call. The calls of the whole kernel are expf@plt (2 sites, libm), 6 AMX functions, add_visits, for_each_range_run and abort paths.",
+   "source": ".../scratchpad/evidence-map/nm-m-rinzler.txt and nm-m-runtron.txt (symbols with 16apply_page_rangeI: 3 per model); readelf -sW and -rW of /home/jhan/workspace/ai-runs/amd-fix-20261128-build/swd-m/gen/rinzler and runtron; objdump -d of 0x193eac0 (size 0x337d) and 0x1d20c80 (size 0x32a2) in .../swd-m/gen/rinzler; grep over .../tron/h and .../tron/src",
+   "machine": "n/a",
+   "program_file": "build M rinzler b2f272b7a728b502 and runtron d96519d5d6d6a06e",
+   "recomputed": "readelf counts and the list of call targets made on 2026-12-01"
+  },
+  {
+   "id": "C4",
+   "kind": "documented",
+   "claim": "libtron is built once for both CPUs. The 496 compile commands of build M hold no -march, -mtune or -mcpu. The model translation units that hold the kernels are compiled with -O3 -fno-omit-frame-pointer -msse4.2 -mavx -mbmi2 -mfma -mavx2 -mclflushopt -mavx512f -mavx512dq -mavx512bw -mavx512vl -mavx512vbmi2 -mavx512vpopcntdq -mavx512vp2intersect -mavx512bf16, and no -flto. Only src/tron/kernels/amx_attn.cpp gets -mamx-tile -mamx-bf16 in addition. The builds were configured with -DTRON_AMX_DISPATCH=ON, clang 19.1.7.",
+   "source": "/home/jhan/workspace/ai-runs/amd-fix-20261128-build/swd-m/gen/compile_commands.json (entries model_ingested_meta_models_Muse_Glimmer_30B.cpp, model_llama_3p1_8b.cpp, src/tron/kernels/amx_attn.cpp); /home/jhan/workspace/ai-runs/pr5666-review-20261130/tron/src/tron/CMakeLists.txt:222-227, 274-275, 295-298, 328-334; /home/jhan/workspace/intel-AMX/exec/results/amd-fix-20261128/build/build-m.txt (configure and compiler lines)",
+   "machine": "build host sw-dev-01 container (record)",
+   "program_file": "build M",
+   "recomputed": "parsed the JSON with a script: 0 of 496 commands with -march, -mtune or -mcpu"
+  },
+  {
+   "id": "C5",
+   "kind": "documented",
+   "claim": "The kernel is the same instruction sequence in rinzler and in runtron of one build, stack offsets included (jump targets and rip-relative operands masked): build M Muse Glimmer tp4 kernel 2,316 instructions, llama-3.1-8b tp2 kernel 2,258 and tp4 kernel 2,258; build R Muse Glimmer tp4 kernel 2,314. The tp2 and tp4 copies of the llama-3.1-8b kernel differ in member offsets only (first difference at +0x2af: [rdx+0x41f0] against [rdx+0x4220]) and have the same prologue.",
+   "source": "output of .../scratchpad/evidence-map/mech/samecode.py on /home/jhan/workspace/ai-runs/amd-fix-20261128-build/swd-m/gen/{rinzler,runtron} and swd-r/gen/{rinzler,runtron}; cross-check made by another subagent with kernel-pair.py: .../scratchpad/evidence-map/kernel-pair-Mrinzler-Mruntron.txt",
+   "machine": "n/a",
+   "program_file": "builds M and R, rinzler and runtron",
+   "recomputed": "own script; hashes of the masked listings are equal per pair (97dad7fced600b24, 889b76fed84625fe, 37ed71b862bb4924, 5b7edaa17a181da1)"
+  },
+  {
+   "id": "C6",
+   "kind": "documented",
+   "claim": "One more run-time branch on the CPU vendor lies on the worker threads, outside the kernel: the wait for the next task. An AMD CPU with MWAITX uses monitorx and mwaitx. An Intel CPU with RTM uses a transaction with tpause, and otherwise pause. The wait is called in the dequeue step of thread_pool::do_work and returns before the task is called, so it puts no frame under the kernel.",
+   "source": "/home/jhan/workspace/ai-runs/pr5666-review-20261130/tron/src/system/mwaitx.cpp:28-36, 45-59, 100-140; .../tron/h/tron/threading.hpp:631-637, 714-717",
+   "machine": "n/a",
+   "program_file": "n/a",
+   "recomputed": "no"
+  },
+  {
+   "id": "M1",
+   "kind": "documented",
+   "claim": "glibc 2.35 source, x86-64. (a) The static TLS size is computed once at start: dl_tls_static_size = roundup(used + surplus, max_align) + sizeof(struct pthread). 'used' is the sum of the TLS blocks of the objects loaded at start in link-map order (program first), each rounded to its alignment; a small block may fill the alignment gap that an earlier block left. max_align is at least 64. (b) surplus = (nns-1)*144 + nns*144 + optional_static_tls + 144. The defaults nns = 4 and optional_static_tls = 512 give 1,664. So surplus = 1,152 + optional_static_tls at nns = 4, and each further namespace or audit module adds 288. (c) Stack top of a thread = (char*)(pd+1) - roundup(dl_tls_static_size, alignment). (d) The new thread starts with rsp = stack top aligned down to 16 and calls start_thread; the clone3 path and the older clone path give the same rsp at that call. (e) The surplus serves the libraries that are loaded later with dlopen, so they do not change the static TLS size.",
+   "source": ".../scratchpad/evidence-map/glibc-src/elf_dl-tls.c:39-59, 65-90, 96-118, 222, 264-309; .../glibc-src/elf_rtld.c:755-801, 1798-1802; .../glibc-src/elf_dl-tunables.list:141-153; .../glibc-src/nptl_allocatestack.c:382-384, 571, 576; .../glibc-src/nptl_nptl-stack.h:55-59; .../glibc-src/nptl_pthread_create.c:285-295; .../glibc-src/sysdeps_unix_sysv_linux_x86_64_clone3.S:70-81; .../glibc-src/sysdeps_unix_sysv_linux_x86_64_clone.S:58-67, 98-100; .../glibc-src/sysdeps_x86_nptl_pthreaddef.h:38 (upstream tag glibc-2.35, text read on 2026-12-01)",
+   "machine": "n/a",
+   "program_file": "n/a",
+   "recomputed": "the test program and the emulation below follow these formulas exactly"
+  },
+  {
+   "id": "M2",
+   "kind": "documented",
+   "claim": "Constants of the C library on the agent machine (glibc 2.35-0ubuntu3.14). sizeof(struct pthread) = 2,496 bytes (value of the symbol _thread_db_sizeof_pthread). start_thread has a fixed frame of 152 bytes (push rbp, push rbx, sub rsp,0x88 at libc.so.6+0x94790) and calls the start routine at +0x94a7d. With the 24-byte frame of the libstdc++ start routine and 3 return addresses, the entry of std::thread::_State_impl::_M_run lies 200 bytes below the stack top.",
+   "source": "/usr/lib/x86_64-linux-gnu/libc.so.6 on agentsrv (sha256 e01b1ce7be2987f3, build id 22ca0a83a4004122e30a69b597be96e134068616): 4 bytes at vaddr 0x1e2e24; objdump -d 0x94790-0x94a90",
+   "machine": "agentsrv container claude-dev-eros (AMD Ryzen 9 9950X, kernel 6.8.0-151-generic)",
+   "program_file": "n/a",
+   "recomputed": "the test program gives the same numbers: top - tp = 2,496, and tp - entry = rounded TLS area + 16 + 152 in all 12 runs"
+  },
+  {
+   "id": "M3",
+   "kind": "computed",
+   "claim": "Closed form for a pool worker under these constants. Thread pointer tp = top of the stack mapping - 2,496, so tp is 1,600 modulo 4,096. A = roundup(U + 1,152 + optional_static_tls, 64), with U = static TLS used at start. Stack pointer inside the kernel = align_down(tp - A - 200 - C - 48, K) - F, with C = 1,248 (Muse Glimmer) or 1,072 (llama-3.1-8b), K = frame alignment (64 at the base commit, 4,096 for the placed kernel), F = frame size. For K = 64, modulo 4,096: Muse Glimmer rsp = 64 - A - 13,824; llama-3.1-8b rsp = 256 - A - 10,752. The constants 64 and 256 are the values that the earlier work fitted from samples as 'a constant of the commit'. For the four rinzler files the library blocks plus the surplus round to exactly 8,192 bytes (2 pages), so A is roundup(PT_TLS, 64) modulo 4,096 for rinzler. For runtron they round to 8,064 bytes, so the rinzler rule is 128 bytes off for runtron.",
+   "source": "derived from M1, M2, T5, T7; .../scratchpad/evidence-map/mech/predict.py and predict-output.txt; compare /home/jhan/workspace/intel-AMX/exec/amd-fix-20261128/tls-test-summary.py:44-46 and 129, and /home/jhan/workspace/intel-AMX/exec/amd-regress-20261127/README.md:206-207",
+   "machine": "n/a",
+   "program_file": "n/a",
+   "recomputed": "s1a-positions.json: expected_mod4096 128 against sampled 384 (file x) and 2,048 against 2,304 (file y) give the constant 256 for llama-3.1-8b; cell G gives 64"
+  },
+  {
+   "id": "M4",
+   "kind": "exploring",
+   "claim": "Test program on the agent machine (C, 4 threads, pthread_create with a NULL attribute). All 4 threads print the same line in each of the 12 runs. Thread pointer offset 1,600, top of the stack mapping at offset 0, top - tp = 2,496, stack 8,388,608 bytes, guard 4,096 in every run. Runs in the order default, glibc setting 1,024, 2,560, 4,608. Program without own TLS: local array at offset 3,568, 3,056, 1,520, 3,568; entry stack pointer at 3,672, 3,160, 1,624, 3,672; tp - entry 2,024, 2,536, 4,072, 6,120 bytes. Program with a 16,497-byte TLS block aligned to 64 (the size of rinzler): array 3,440, 2,928, 1,392, 3,440; entry 3,544, 3,032, 1,496, 3,544; tp - entry 18,536, 19,048, 20,584, 22,632. Program with a 10,384-byte block (the size of runtron): array 1,328, 816, 3,376, 1,328; entry 1,432, 920, 3,480, 1,432; tp - entry 12,456, 12,968, 14,504, 16,552. So the setting moves every frame down by (setting - 512) bytes, the thread pointer stays, and 4,608 gives the default offsets again (one full page).",
+   "source": ".../scratchpad/evidence-map/mech/tlsprobe-raw-output.txt (raw output, 12 runs of 4 thread lines); .../evidence-map/mech/tlsprobe.c (sha256 02f36885264862cd)",
+   "machine": "agentsrv container claude-dev-eros (AMD Ryzen 9 9950X, kernel 6.8.0-151-generic, glibc 2.35-0ubuntu3.14, gcc 11.4.0)",
+   "program_file": "n/a (test programs tlsprobe aa8b9b115a71769e, tlsprobe-tls16497 a2d41ed57b6c6870, tlsprobe-tls10384 70d11c3a3370d7fe)",
+   "recomputed": "static_tls.py computes the stack tops 3,840, 3,712 and 1,600 for the three programs; minus 168 bytes (152 + 2 return addresses) gives 3,672, 3,544 and 1,432, equal to the measured entries"
+  },
+  {
+   "id": "M5",
+   "kind": "exploring",
+   "claim": "Emulation on the agent machine: two test programs with the TLS block and the DT_NEEDED list of rinzler (16,497 bytes) and of runtron (10,384 bytes), linked against the real system libraries, with a stand-in for libjemalloc.so.2 that has the same PT_TLS header (6,216 bytes, alignment 8). Entry stack pointer offsets at the settings default, 2,048, 3,840, 3,968: rinzler-like 1,304, 3,864, 2,072, 1,944 (tp - entry 24,872 at the default); runtron-like 3,416, 1,880, 88, 4,056 (tp - entry 18,664 at the default). These equal the computed stack tops minus 168 bytes at all 8 points (rinzler 1,472, 4,032, 2,240, 2,112; runtron 3,584, 2,048, 256, 128). The runtron result confirms the gap rule of the loader: the 48-byte alignment gap after the 10,384-byte block takes libunwind (16 bytes) and libstdc++ (32 bytes). Without the gap rule tp - entry would be 18,728.",
+   "source": ".../scratchpad/evidence-map/mech/emu/emu-raw-output.txt; .../evidence-map/mech/emu/stubjem.s; .../evidence-map/mech/static_tls.py",
+   "machine": "agentsrv container claude-dev-eros",
+   "program_file": "n/a (probe-like-rinzler, probe-like-runtron)",
+   "recomputed": "static_tls.py on both emulation files: used 23,016 and 16,808 bytes, rounded areas 24,704 and 18,496"
+  },
+  {
+   "id": "M6",
+   "kind": "exploring",
+   "claim": "Environment effects, measured with the test program without own TLS on the agent machine (entry offset 3,672 at the default). LD_PRELOAD of a library with a 6,216-byte TLS block: 1,560. GLIBC_TUNABLES=glibc.rtld.nns=5: 3,416 (256 bytes lower). LD_AUDIT with one audit module: 3,544 (128 bytes lower; the static TLS size is then fixed before the libraries are loaded). ulimit -s 4096 (stack 4,194,304 bytes), ulimit -s 8191 (rounded up to 8,388,608) and ulimit -s unlimited (stack 2,097,152 bytes) all leave the offset at 3,672.",
+   "source": ".../scratchpad/evidence-map/mech/emu/env-effects-raw-output.txt; .../evidence-map/mech/emu/audit.c",
+   "machine": "agentsrv container claude-dev-eros",
+   "program_file": "n/a",
+   "recomputed": "LD_PRELOAD: roundup(6,216 + 144 + 1,664, 64) + 168 = 8,232 = measured tp - entry; nns=5: roundup(144 + 1,952, 64) + 168 = 2,280 = measured"
+  },
+  {
+   "id": "M7",
+   "kind": "computed",
+   "claim": "The closed form reproduces every stored position measurement of the AMD machines: 14 of 14. andoria-07, array offsets (s_pages, dot_q): nightly file x 2,048 and 2,624; our build X 1,344 and 1,920; nightly file y 512 and 512 (2 runs); our build Y 3,968 and 3,968; file y at glibc setting 1,152: 3,968 and 3,968; build Y at setting 3,968: 512 and 512. andoria-11: build M 3,968 and 3,968 at the default and 512 and 512 at setting 3,968; stack pointer in the llama-3.1-8b kernel: file x 384, file y 2,304, file y at setting 2,432: 384, build M 1,664, build M at setting 3,840: 2,432. Inputs: static TLS used 24,328 bytes (file x), 26,440 (file y), 20,968 (build X), 23,016 (builds Y and M), from the PT_TLS header of each rinzler file and of the libraries of the agent machine; chain 1,248 and 1,072 bytes; frames and array bytes from kernel-listing.txt. The nightly files have no symbols, so the chain of our builds is assumed for them.",
+   "source": ".../scratchpad/evidence-map/mech/verify-amd-output.txt (script mech/verify_amd.py); measured values: /home/jhan/workspace/intel-AMX/exec/results/amd-fix-20261128/array-address-check.txt, .../andoria-11/l2/logs/s5-pos-G-address-check.txt, .../andoria-11/l2/logs/s1a-positions.json and s1c-position.json (key sp[].mod4096), .../andoria-11/l2/logs/s5S-A8-sp-check.txt; .../results/amd-fix-20261128/kernel-listing.txt",
+   "machine": "andoria-07, andoria-11 (measured); agentsrv (constants)",
+   "program_file": "nightly rinzler x fd70ecfa81dc80a8 and y 83fc3961befa17d9; our rinzler X 8e060b34a55aad4e, Y cb026744b5d50b74, M b2f272b7a728b502",
+   "recomputed": "yes: 14 rows, 14 equal. I also ran array-address-check.py again on the raw samples of the 7 andoria-07 runs (11.6 s, output identical to the stored file) and sp-check.py on L__M__p7211, L__M__p7213 and G__S__p7202 (1,664, 2,432 and 0)"
+  },
+  {
+   "id": "I1",
+   "kind": "documented",
+   "claim": "Input 1, the TLS block of the program: fixed in the file, so equal on two machines for one file. It differs between files of one commit. rinzler 16,497 bytes and runtron 10,384 bytes in builds M, E, F, I, S and R (alignment 64, first-byte offset 0). The nightly rinzler of commit d78690db has 19,921 bytes (0x4dd1) against 16,497 (0x4071) in our build Y of the same commit. Commit 73ab1891: nightly 17,809 bytes (0x4591), our build X 14,449 (0x3871).",
+   "source": "readelf -lW of /home/jhan/workspace/ai-runs/amd-fix-20261128-build/swd-{m,e,s,r,f,i}/gen/{rinzler,runtron} and of /home/jhan/workspace/ai-runs/amd-regress-20261127-debs/unpacked/{2026.11.25-73ab1891,2026.11.26-d78690db,b35build.x-73ab1891,b35build.y-d78690db}/opt/positron/bin/rinzler; /home/jhan/workspace/intel-AMX/exec/amd-fix-20261128/tls-test-summary.py:44 (rounded values 17,856, 19,968, 14,464, 16,512)",
+   "machine": "n/a",
+   "program_file": "see claim",
+   "recomputed": "readelf run on 2026-12-01 on all 16 files"
+  },
+  {
+   "id": "I2",
+   "kind": "documented",
+   "claim": "Input 2, the TLS blocks of the libraries loaded at start: they come from the library files of the machine. Values on the agent machine (MemSiz, alignment 8 each): libc.so.6 144 bytes, libstdc++.so.6 32, libunwind.so.8 16, libuuid.so.1 80, libudev.so.1 16; libjemalloc.so.2 of the Ubuntu 22.04 package 6,216 bytes. rinzler loads all 6 (6,504 bytes), runtron loads 5 (no libuuid). Static TLS used at start: rinzler build M 23,016 bytes, runtron build M 16,808 bytes. A machine with another build of one of these libraries can shift the frames by the difference, in steps of 64. The PT_TLS headers of these libraries on delphi-3b35 and on the andoria machines are not in the files. Indirect check for andoria-07 and andoria-11: the 14 reproduced measurements hold only when the library sum there is the agent-machine value plus 0 to 24 bytes (with equal glibc constants).",
+   "source": "readelf -lW of /usr/lib/x86_64-linux-gnu/{libc.so.6,libstdc++.so.6.0.30,libunwind.so.8.0.1,libuuid.so.1.3.0,libudev.so.1.7.2} on agentsrv; readelf -lW of .../scratchpad/evidence-map/dl-jemalloc/x/usr/lib/x86_64-linux-gnu/libjemalloc.so.2; output of .../evidence-map/mech/static_tls.py on /home/jhan/workspace/ai-runs/amd-fix-20261128-build/swd-m/gen/rinzler and runtron",
+   "machine": "agentsrv (library files)",
+   "program_file": "build M rinzler and runtron",
+   "recomputed": "static_tls.py applies the layout rule of glibc; its result was checked against 3 test programs and 2 emulation programs"
+  },
+  {
+   "id": "I3",
+   "kind": "documented",
+   "claim": "Input 3, the glibc surplus: 1,664 bytes by default, and set per process by the environment. GLIBC_TUNABLES=glibc.rtld.optional_static_tls=N gives 1,152 + N. glibc.rtld.nns=n adds 288 per namespace above 4. LD_AUDIT changes the layout. An LD_PRELOAD library with a TLS segment adds its block. The tron tree sets none of them. The run scripts of the earlier work set the glibc setting on purpose for single arms and record it per run ('extra environment'). The environment of the engines under the nightly service is not in the files.",
+   "source": ".../scratchpad/evidence-map/glibc-src/elf_dl-tls.c:65-118; .../glibc-src/elf_dl-tunables.list:141-153; M6; /home/jhan/workspace/intel-AMX/exec/amd-fix-20261128/queue-3b35-gscan.sh:37, 54-58; /home/jhan/workspace/intel-AMX/exec/amd-regress-20261127/README.md:239",
+   "machine": "n/a",
+   "program_file": "n/a",
+   "recomputed": "M4 and M6"
+  },
+  {
+   "id": "I4",
+   "kind": "computed",
+   "claim": "Input 4, sizes inside the C library and the C++ library: sizeof(struct pthread) (2,496 bytes), the frame of start_thread (152 bytes) and the frame of the libstdc++ start routine (24 bytes). They are constants of the installed packages, so another package build can change them. The machines have three C library builds: agent machine 2.35-0ubuntu3.14, delphi-3b35 2.35-0ubuntu3.15, andoria-07 and andoria-11 2.35-0ubuntu3.18. Evidence that they act alike: the coordinator's test program printed the same offsets on the agent machine and on delphi-3b35 (thread pointer 1,600, local array 1,088, TLS block 3,456), and the closed form with the agent-machine constants reproduces the 14 AMD measurements. Limit of the AMD evidence: a change of the two frames by -16 or +16 bytes would not show, because the kernel rounds its stack pointer down to 64.",
+   "source": "M2; T2; /home/jhan/workspace/intel-AMX/exec/pr5666-intel-amd-20261201/README.md state row 2026-12-01 20:22 (line 80) and row 20:02 (line 76); /home/jhan/workspace/intel-AMX/exec/3b35-inspect-20261112/power-freq-kernel-delphi-3b35-kernel-os.txt:19-20; /home/jhan/workspace/intel-AMX/exec/amd-fix-20261128/README.md:129; dpkg -s libc6 on agentsrv",
+   "machine": "agentsrv, delphi-3b35, andoria-07, andoria-11",
+   "program_file": "n/a",
+   "recomputed": "slack of the rounding: Muse Glimmer -40 to +23 bytes, llama-3.1-8b -24 to +39 bytes, both together -24 to +23"
+  },
+  {
+   "id": "I5",
+   "kind": "documented",
+   "claim": "Input 5, stack size, guard size, kernel version and address randomization: none of them changes the offset modulo 4,096. The stack block comes from mmap and is page aligned, the default stack size is rounded up to the page size, and the guard is whole pages, so the top of the block is page aligned. Measured: 4 MiB, 8 MiB and 2 MiB stacks give the same offsets on the agent machine; all 4 threads agree in all runs; on the AMD machines all workers of a run agree (dot_q of 133 of 133 workers at distance 0, and 100.0 % of the stack pointer samples of 4 engines at one value).",
+   "source": ".../scratchpad/evidence-map/glibc-src/nptl_allocatestack.c:336-384; .../glibc-src/sysdeps_nptl_pthread_early_init.h:52-54; M4; M6; /home/jhan/workspace/intel-AMX/exec/results/amd-fix-20261128/andoria-11/l2/logs/s5-pos-G-address-check.txt; .../andoria-11/l2/logs/s5S-A8-sp-check.txt",
+   "machine": "agentsrv, andoria-11",
+   "program_file": "build M rinzler b2f272b7a728b502",
+   "recomputed": "M6; sp-check.py run again on L__M__p7211"
+  },
+  {
+   "id": "I6a",
+   "kind": "documented",
+   "claim": "Input 6, the CPU: no term of the formulas that I read in the glibc source (static TLS size, surplus, place of struct pthread, stack top, first stack pointer of the thread) reads a CPU feature. The program adds fixed frames only. The stored mapping lists of engines on andoria-11 and on delphi-3b35 show every library under /usr/lib/x86_64-linux-gnu, with no directory that is chosen by CPU level.",
+   "source": "M1; T5; T6; /home/jhan/workspace/intel-AMX/exec/results/amd-fix-20261128/andoria-11/l2/logs/G__M__p6901.0-2.maps; /home/jhan/workspace/intel-AMX/exec/results/amd-regress-20261127/delphi-3b35/l2/logs/FT7__Y__p1.1-2.numa_maps",
+   "machine": "andoria-11, delphi-3b35",
+   "program_file": "n/a",
+   "recomputed": "library paths listed from both files"
+  },
+  {
+   "id": "I6b",
+   "kind": "hypothesis",
+   "claim": "From memory, not from a text that I read: the xsave area size with AMX and AT_MINSIGSTKSZ change the size of signal frames and of the frame of the lazy-binding resolver of the loader. Such frames exist only during a signal or a first call through the PLT and lie below the current stack pointer, so they are not on the chain when the kernel runs. glibc uses AT_MINSIGSTKSZ for the minimum stack size check only. The initial stack pointer of the main thread is randomized by the kernel, and the main thread does not run the kernel. The measurement that confirms the whole point: rsp and fs_base of the worker threads of one program file on the Intel CPU with AMX on and off.",
+   "source": "no file; memory of glibc 2.35 and of the Linux kernel",
+   "machine": "n/a",
+   "program_file": "n/a",
+   "recomputed": "no"
+  },
+  {
+   "id": "L1",
+   "kind": "documented",
+   "claim": "libtron is linked statically into rinzler and into runtron. In the CMake files tron, system, common, pos, librinzler, tron_manifest, full_scheduler_static and tron_model_specializations are STATIC libraries and the model translation units are OBJECT libraries. The only shared library of the project in these programs is libversion.so (version and git hash, no TLS segment). libfuse3 is an imported shared library. The DT_NEEDED lists hold no libtron. Both files are PIE executables with the interpreter /lib64/ld-linux-x86-64.so.2, with debug info and symbols.",
+   "source": "/home/jhan/workspace/ai-runs/pr5666-review-20261130/tron/src/tron/CMakeLists.txt:187, 303, 353, 366, 406; .../tron/src/CMakeLists.txt:38, 63-71, 95-104; .../tron/src/rinzler/CMakeLists.txt:1; .../tron/src/system/CMakeLists.txt:19; .../tron/src/common/CMakeLists.txt:4; .../tron/src/pos/CMakeLists.txt:4; .../tron/CMakeLists.txt:266; readelf -dW and file of /home/jhan/workspace/ai-runs/amd-fix-20261128-build/swd-{m,r}/gen/{rinzler,runtron}",
+   "machine": "n/a",
+   "program_file": "builds M and R, rinzler and runtron",
+   "recomputed": "readelf -dW run on 4 files"
+  },
+  {
+   "id": "L2",
+   "kind": "documented",
+   "claim": "PT_TLS of the program files of one build (readelf -lW): rinzler MemSiz 0x4071 = 16,497 bytes, FileSiz 0x1a8, alignment 0x40; runtron MemSiz 0x2890 = 10,384 bytes, FileSiz 0x30, alignment 0x40. Equal in builds M, E, S, R, F and I. Rounded up to 64: 16,512 and 10,432. Largest thread-local variables: tron::init_random_seed()::generator 5,000 bytes (both files), drogon::utils::genRandomString::rng 5,000 bytes (rinzler only), and the two buffers P of weights_times_v_128x4 for kv_mul 4 and kv_mul 16 with 2,048 bytes each (both files). rinzler has 97 TLS symbols, runtron 60.",
+   "source": "readelf -lW and readelf -sW of /home/jhan/workspace/ai-runs/amd-fix-20261128-build/swd-{m,e,s,r,f,i}/gen/{rinzler,runtron}; /home/jhan/workspace/intel-AMX/exec/results/amd-fix-20261128/build/build-m.txt and build-r.txt (line 'TLS segment'); /home/jhan/workspace/ai-runs/pr5666-review-20261130/tron/src/tron/kernels/amx_attn.cpp:198",
+   "machine": "n/a",
+   "program_file": "M rinzler b2f272b7a728b502, M runtron d96519d5d6d6a06e, R rinzler ce26770bb0404e8e, R runtron c45ccd1fbdb4a1af, S rinzler 197563b6ffaf52c0, S runtron 8b35b32370bae2f6, E rinzler fbd8a277d9bb7059, E runtron 8260683625b7a22f",
+   "recomputed": "readelf run on 12 files; sha256 recomputed"
+  },
+  {
+   "id": "L3",
+   "kind": "documented",
+   "claim": "DT_NEEDED of rinzler (builds M and R, and the nightly files): libfuse3.so.4, libversion.so, libunwind.so.8, libtbb.so.12, libpci.so.3, libhwloc.so.15, libz.so.1, libssl.so.3, libcrypto.so.3, libjsoncpp.so.25, libuuid.so.1, libbrotlidec.so.1, libbrotlienc.so.1, libbrotlicommon.so.1, libjemalloc.so.2, libstdc++.so.6, libm.so.6, libc.so.6, ld-linux-x86-64.so.2. DT_NEEDED of runtron: libz.so.1, libfuse3.so.4, libversion.so, libunwind.so.8, libtbb.so.12, libpci.so.3, libhwloc.so.15, libjemalloc.so.2, libstdc++.so.6, libm.so.6, libc.so.6, ld-linux-x86-64.so.2. Second level on the agent machine: liblzma.so.5, libgcc_s.so.1, libudev.so.1. With a TLS segment on the agent machine (MemSiz, alignment): libc.so.6 0x90, 8; libstdc++.so.6.0.30 0x20, 8; libunwind.so.8.0.1 0x10, 8; libuuid.so.1.3.0 0x50, 8; libudev.so.1.7.2 0x10, 8. Without a TLS segment: libpci, libhwloc, libz, libssl, libcrypto, libjsoncpp, the 3 libbrotli, libm, ld-linux, libgcc_s, liblzma, and the staged libfuse3.so.3.17.4 and libversion.so. Not installed on the agent machine: libjemalloc.so.2 and libtbb.so.12. From the Ubuntu 22.04 packages (downloaded, read with readelf only): libjemalloc.so.2 of libjemalloc2 5.2.1-4ubuntu1 has PT_TLS 0x1848 = 6,216 bytes, alignment 8, flag STATIC_TLS; libtbb.so.12.5 of libtbb12 2021.5.0-7ubuntu2 has no TLS segment.",
+   "source": "readelf -dW of /home/jhan/workspace/ai-runs/amd-fix-20261128-build/swd-{m,r}/gen/{rinzler,runtron}; readelf -lW of the files under /usr/lib/x86_64-linux-gnu on agentsrv (libc6 2.35-0ubuntu3.14, libstdc++6 12.3.0-1ubuntu1~22.04.3, libunwind8 1.3.2-2build2.1, libuuid1 2.37.2-4ubuntu3.5); readelf of .../scratchpad/evidence-map/dl-jemalloc/x/usr/lib/x86_64-linux-gnu/libjemalloc.so.2 and .../evidence-map/dl-tbb/x/usr/lib/x86_64-linux-gnu/libtbb.so.12.5 (deb sha256 144eaa64b9da0319... and 05981f9120f8fb5c...); readelf of /home/jhan/workspace/ai-runs/amd-fix-20261128-stage/unpacked/swdbuild.m-d78690db/opt/positron/lib/libfuse3.so.3.17.4 and bin/libversion.so",
+   "machine": "agentsrv",
+   "program_file": "builds M and R",
+   "recomputed": "readelf run on 2026-12-01"
+  },
+  {
+   "id": "L4",
+   "kind": "documented",
+   "claim": "The staged folders .../amd-fix-20261128-stage/unpacked/swdbuild.<letter>-<commit8>/opt/positron/bin hold rinzler and libversion.so only (17 folders on 2026-12-01; no runtron). runtron lies in the build trees .../amd-fix-20261128-build/swd-<letter>/gen/runtron. The staged rinzler equals the rinzler of the build tree for the builds M, E, S, R (31d665ab), F and I (sha256 equal). The builds M and R were made on the container of sw-dev-01 with clang 19.1.7.",
+   "source": "ls of /home/jhan/workspace/ai-runs/amd-fix-20261128-stage/unpacked/*/opt/positron/bin; sha256sum of /home/jhan/workspace/ai-runs/amd-fix-20261128-build/swd-{m,e,s,r,f,i}/gen/{rinzler,runtron}; /home/jhan/workspace/intel-AMX/exec/results/amd-fix-20261128/build/build-m.txt and build-r.txt",
+   "machine": "n/a",
+   "program_file": "see L2",
+   "recomputed": "sha256 recomputed for 12 build-tree files and 17 staged files"
+  },
+  {
+   "id": "L5",
+   "kind": "exploring",
+   "claim": "The engine processes mapped library files with the same names on the AMD machine and on the Intel machine: libc.so.6, libstdc++.so.6.0.30, libjemalloc.so.2, libunwind.so.8.0.1, libuuid.so.1.3.0, libudev.so.1.7.2, libtbb.so.12.5, libhwloc.so.15.5.2, libpci.so.3.7.0, liblzma.so.5.2.5, all under /usr/lib/x86_64-linux-gnu. Both lists also hold libraries that hwloc plugins load after start (libX11, libxml2, libOpenCL, libtbbmalloc and others). The package versions and the PT_TLS headers of the files on those machines are not recorded.",
+   "source": "/home/jhan/workspace/intel-AMX/exec/results/amd-fix-20261128/andoria-11/l2/logs/G__M__p6901.0-2.maps (andoria-11, rinzler build M, 2026-11-29); /home/jhan/workspace/intel-AMX/exec/results/amd-regress-20261127/delphi-3b35/l2/logs/FT7__Y__p1.1-2.numa_maps (delphi-3b35, rinzler build Y, 2026-11-28 12:24 UTC)",
+   "machine": "andoria-11, delphi-3b35",
+   "program_file": "M rinzler b2f272b7a728b502; Y rinzler cb026744b5d50b74",
+   "recomputed": "file names counted from both lists"
+  },
+  {
+   "id": "L6",
+   "kind": "documented",
+   "claim": "C library and kernel per machine, as far as the files say. Agent machine (container claude-dev-eros on agentsrv): libc6 2.35-0ubuntu3.14, kernel 6.8.0-151, AMD Ryzen 9 9950X. delphi-3b35: libc6 2.35-0ubuntu3.15 (record of 2026-11-12 and row of 2026-12-01 20:02), kernel 6.8.0-138, kernel.perf_event_paranoid = 4. andoria-11: Ubuntu 22.04.5, glibc 2.35, kernel 6.8.0-138, EPYC 9654; the README gives 2.35-0ubuntu3.18 for andoria-07 as 'the same C library' as machine T (andoria-11). andoria-b1a3: 'glibc 2.35', kernel 5.15.0-185; the package build is not recorded. The build container on sw-dev-01 has 2.35-0ubuntu3.18 after an apt upgrade; this does not matter at run time, because the C library is linked dynamically.",
+   "source": "dpkg -s libc6 and uname -r on agentsrv; /home/jhan/workspace/intel-AMX/exec/3b35-inspect-20261112/power-freq-kernel-delphi-3b35-kernel-os.txt:19-20; /home/jhan/workspace/intel-AMX/exec/pr5666-intel-amd-20261201/README.md line 76; /home/jhan/workspace/intel-AMX/exec/results/amd-regress-20261127/delphi-3b35/perf/proftest-G__y.txt (perf_event_paranoid setting is 4); /home/jhan/workspace/intel-AMX/exec/results/amd-fix-20261128/andoria-11/profile-andoria-11-20261128T1852Z.txt:15-17; /home/jhan/workspace/intel-AMX/exec/amd-fix-20261128/README.md:129, 233-240; /home/jhan/workspace/intel-AMX/exec/results/amd-mech-20261130/andoria-b1a3-facts-20261201.txt:6",
+   "machine": "agentsrv, delphi-3b35, andoria-11, andoria-07, andoria-b1a3",
+   "program_file": "n/a",
+   "recomputed": "no"
+  },
+  {
+   "id": "Q1",
+   "kind": "controlled",
+   "claim": "Positions measured on the AMD machines with an expected value given before the read-out. andoria-11, rinzler build M, cell G: both arrays at offset 3,968 at the default glibc setting (run G__M__p6901) and at offset 512 at the setting 3,968 (run G__M__p6900); 133 of 133 workers counted; dot_q of all 133 at distance 0; verdict pass. andoria-11, nightly file y at the setting 2,432 (run L__t__p1400): stack pointer 384 in the llama-3.1-8b kernel in both sampled engines, share 1.0. andoria-11, placed kernels: stack pointer 0 modulo 4,096 inside the Muse Glimmer kernel for build S at the default and at the setting 4,352 (runs G__S__p7202, G__S__p7204; 99.9 % to 100.0 % of 11,124 to 11,328 samples per engine) and for build F (G__F__p7002, G__F__p7004).",
+   "source": "/home/jhan/workspace/intel-AMX/exec/results/amd-fix-20261128/andoria-11/l2/logs/s5-pos-G-address-check.txt; .../andoria-11/l2/logs/s1c-position.json (key sp[].mod4096); .../andoria-11/l2/logs/s5S-A8-sp-check.txt; .../andoria-11/l2/logs/s5-A8-sp-check.txt; /home/jhan/workspace/intel-AMX/exec/amd-fix-20261128/README.md state rows 2026-11-28 23:35 and 2026-11-29 05:51 (lines 58 and 102)",
+   "machine": "andoria-11 (2 x EPYC 9654)",
+   "program_file": "M rinzler b2f272b7a728b502; nightly rinzler y 83fc3961befa17d9; S rinzler 197563b6ffaf52c0; F rinzler 74400a41b2e205d0",
+   "recomputed": "sp-check.py run again on G__S__p7202: 0 (99.9 % and 100.0 %), pass"
+  },
+  {
+   "id": "Q2",
+   "kind": "exploring",
+   "claim": "Positions measured on the AMD machines without a rule fixed before. andoria-07, cell G, array offsets from memory-access samples (s_pages, dot_q): nightly file x 2,048 and 2,624; our build X 1,344 and 1,920; nightly file y 512 and 512; our build Y 3,968 and 3,968; file y at the glibc setting 1,152: 3,968 and 3,968; build Y at 3,968: 512 and 512. 133 workers per run; dot_q of 127 to 133 workers at distance 0. andoria-11, cell L, stack pointer inside the llama-3.1-8b kernel: file x 384, file y 2,304, build M 1,664 at the default and 2,432 at the setting 3,840, build S 1,664 and 2,432 (100.0 % of 12,871 to 13,581 samples per engine). So the nightly file and our build of one commit lie at different offsets on one machine, and one file lies at one offset on both AMD machines (build Y on andoria-07 and build M on andoria-11, both with a 16,497-byte TLS block: 3,968).",
+   "source": "/home/jhan/workspace/intel-AMX/exec/results/amd-fix-20261128/array-address-check.txt; .../andoria-11/l2/logs/s1a-positions.json; .../andoria-11/l2/logs/s5S-A8-sp-check.txt; settings from the run records /home/jhan/workspace/intel-AMX/exec/results/amd-regress-20261127/andoria-07/l2/G__y__p82.txt and G__Y__p83.txt (lines 'extra environment')",
+   "machine": "andoria-07, andoria-11",
+   "program_file": "nightly rinzler x fd70ecfa81dc80a8, y 83fc3961befa17d9; our rinzler X 8e060b34a55aad4e, Y cb026744b5d50b74, M b2f272b7a728b502, S 197563b6ffaf52c0",
+   "recomputed": "array-address-check.py run again on the raw samples: output identical; sp-check.py run again on L__M__p7211 and L__M__p7213: 1,664 and 2,432"
+  },
+  {
+   "id": "Q3",
+   "kind": "computed",
+   "claim": "Computed place for runtron of build M (the program of the Intel runs), with the library TLS values of the agent machine. Muse Glimmer tp4 kernel at the default glibc setting: stack top 3,584, stack pointer inside the kernel 512, s_pages and dot_q at offset 1,984; fs_base - rsp = 33,856 bytes. At the setting 2,048: stack pointer 3,072, arrays at 448, fs_base - rsp = 35,392 bytes. Over the 8 settings of the Intel scan (512 to 4,096 in steps of 512) the array offset is 1,984, 1,472, 960, 448, 4,032, 3,520, 3,008, 2,496. llama-3.1-8b tp4 kernel: stack pointer 3,776 and s_pages at 2,176 at the default; over the 8 settings 2,176, 1,664, 1,152, 640, 128, 3,712, 3,200, 2,688. For comparison rinzler of build M: arrays at 3,968 (Muse Glimmer) and s_pages at 64 (llama-3.1-8b) at the default. The two programs of one build differ by 2,112 bytes in the stack top modulo 4,096.",
+   "source": ".../scratchpad/evidence-map/mech/predict-output.txt (script mech/predict.py); inputs M2, M3, T5, T7, I2",
+   "machine": "computed for delphi-3b35; not measured there",
+   "program_file": "build M runtron d96519d5d6d6a06e; build M rinzler b2f272b7a728b502",
+   "recomputed": "the rinzler lines of the same script equal the AMD measurements (M7); the stack tops of both programs equal the emulation (M5)"
+  },
+  {
+   "id": "Q4",
+   "kind": "documented",
+   "claim": "The files hold no position measurement of a tron program on the Intel machine. delphi-3b35 gives our account no profiler access (perf_event_paranoid = 4; the profile attempt of 2026-11-28 failed with that message). The sampler runs of the coordinator (block P, tool spsample, ptrace) had no output file at 2026-12-01 20:41 UTC: the folder .../results/pr5666-intel-amd-20261201/delphi-3b35/sp was empty. All stored Intel speed runs of the fix work start gen/runtron. The AMD position and speed runs start rinzler. So no stored run has the same program file on both CPUs together with a measured position.",
+   "source": "/home/jhan/workspace/intel-AMX/exec/results/amd-regress-20261127/delphi-3b35/perf/proftest-G__y.txt; ls of /home/jhan/workspace/intel-AMX/exec/results/pr5666-intel-amd-20261201/delphi-3b35/sp; /home/jhan/workspace/intel-AMX/exec/amd-fix-20261128/rt-one.sh:40, 75-76; /home/jhan/workspace/intel-AMX/exec/amd-fix-20261128/queue-3b35-gscan.sh:35-36; /home/jhan/workspace/intel-AMX/exec/pr5666-intel-amd-20261201/specs/P.spec",
+   "machine": "delphi-3b35",
+   "program_file": "runtron of builds M, E, S",
+   "recomputed": "no"
+  },
+  {
+   "id": "Q5",
+   "kind": "exploring",
+   "claim": "Measurement of the coordinating session, read from its record, not made by me: a C test program with a 10,384-byte TLS block printed the same lines for 12 threads on the agent machine (AMD Ryzen 9 9950X, glibc 2.35-0ubuntu3.14) and on delphi-3b35 (Intel Xeon 6962P, glibc 2.35-0ubuntu3.15): local array at offset 1,088, thread pointer at 1,600, TLS block at 3,456; with the glibc setting 1,024 the array at 576 on both, with 2,048 at 3,648 on both. My test program with the same TLS size gives thread pointer 1,600 and an entry stack pointer at 1,432 on the agent machine, which fits: the TLS block start is tp - 10,432 = 3,456 modulo 4,096.",
+   "source": "/home/jhan/workspace/intel-AMX/exec/pr5666-intel-amd-20261201/README.md state row 2026-12-01 20:22 (line 80); /home/jhan/workspace/intel-AMX/exec/pr5666-intel-amd-20261201/stackpos/stackpos.c; M4",
+   "machine": "agentsrv, delphi-3b35",
+   "program_file": "n/a (test program stackpos)",
+   "recomputed": "only the TLS block offset: (1,600 - 10,432) mod 4,096 = 3,456"
+  },
+  {
+   "id": "Q6",
+   "kind": "exploring",
+   "claim": "The stored Intel scan of build M (runtron, one run per glibc setting, 2026-11-28) read with the computed offsets of Q3. Muse Glimmer, AMX off: 51.659, 51.852, 51.841, 51.837, 51.765, 51.828, 51.705, 51.799 TPS at the settings 512 to 4,096, span 0.37 % of the mean 51.781. AMX on: 58.281, 58.359, 58.237, 58.279, 58.240, 58.216, 58.141, 58.209 TPS, span 0.37 % (0.40 % with the repeat run 58.372). Only the setting 2,048 (computed s_pages offset 448) lies in the range 0 to 640 that is slow on the AMD CPU; its rates are 51.837 TPS (+0.11 % of the mean) and 58.279 TPS (+0.03 %). This rests on the computed place, which is not measured on that machine.",
+   "source": "/home/jhan/workspace/intel-AMX/exec/results/amd-fix-20261128/delphi-3b35/gscan-m.json keys scans.glm-m-amxoff.points, scans.glm-m-amxon.points, .mean, .repeat_512; /home/jhan/workspace/intel-AMX/exec/amd-fix-20261128/README.md state rows 2026-11-28 20:27 and 21:11 (lines 54-55); Q3",
+   "machine": "delphi-3b35 (2 x Xeon 6962P)",
+   "program_file": "build M runtron d96519d5d6d6a06e",
+   "recomputed": "spans recomputed from the JSON points: 0.37 % and 0.37 % over the 8 settings"
+  },
+  {
+   "id": "Q7",
+   "kind": "exploring",
+   "claim": "The nightly rinzler file y (sha256 83fc3961befa17d9), which has the arrays at offset 512 on the AMD machines (measured) and by computation on any machine with these libraries, ran once on delphi-3b35 under the load of the test harness (Muse Glimmer tp4, 1 engine, 8 users, prompt 1024): 55.584 TPS in the capture interval (run G__y__p1, 2026-11-28 07:22 UTC). Our build Y of the same commit (computed array offset 3,968) ran once 5 hours later with the same cell: 55.383 TPS (run FT7__Y__p1, 12:24 UTC). Two single runs, not paired, possibly with different timer settings: a lead only.",
+   "source": "/home/jhan/workspace/intel-AMX/exec/results/amd-regress-20261127/delphi-3b35/l2/G__y__p1.txt and FT7__Y__p1.txt (lines 'binary: sha256' and 'L2-LOAD COMPLETE'); /home/jhan/workspace/intel-AMX/exec/results/amd-regress-20261127/delphi-3b35/l2-chain.log",
+   "machine": "delphi-3b35",
+   "program_file": "nightly rinzler y 83fc3961befa17d9; our rinzler Y cb026744b5d50b74",
+   "recomputed": "no"
+  },
+  {
+   "id": "Q8",
+   "kind": "computed",
+   "claim": "Conclusion for Q1, conditions. One program file gives equal offsets of s_pages and dot_q on two machines when: (1) the libraries loaded at start that carry a TLS segment have the same PT_TLS sizes and alignments (rinzler: libunwind.so.8, libuuid.so.1, libjemalloc.so.2, libstdc++.so.6, libc.so.6, libudev.so.1; runtron: the same without libuuid.so.1), or more exactly when roundup(static TLS used + surplus, 64) is equal modulo 4,096; (2) the processes have the same values of glibc.rtld.optional_static_tls and glibc.rtld.nns in GLIBC_TUNABLES, no LD_AUDIT, and no LD_PRELOAD library with a TLS segment; (3) sizeof(struct pthread) is equal modulo 4,096; (4) the frames of start_thread in libc.so.6 and of the start routine in libstdc++.so.6 are equal, up to the slack of the 64-byte rounding in the kernel prologue. The CPU model, AMX on or off, the kernel version, the stack size limit, the number of threads and address randomization do not enter. For the placed Muse Glimmer kernel of the PR none of the conditions is needed: offset 2,304 by construction.",
+   "source": "M1 to M7, I1 to I6a, T8",
+   "machine": "n/a",
+   "program_file": "n/a",
+   "recomputed": "M4, M5, M6, M7"
+  },
+  {
+   "id": "Q9",
+   "kind": "computed",
+   "claim": "Conclusion for Q1, what breaks equality. (a) Another program file of the same commit: rinzler against runtron (arrays of build M at 3,968 against 1,984), or the nightly rinzler against our build (TLS block 19,921 against 16,497 bytes, arrays at 512 against 3,968, both measured on andoria-07). (b) A library package with another TLS size; libjemalloc.so.2 carries 6,216 of the 6,504 library bytes of rinzler. (c) A C library or C++ library of another release (sizeof(struct pthread), the surplus constants, start_thread and the start routine can change; Ubuntu 24.04 has glibc 2.39). (d) GLIBC_TUNABLES, LD_PRELOAD or LD_AUDIT in the environment of one of the processes. (e) A change of the caller frames or of the kernel frame, which needs another build.",
+   "source": "I1, I2, I3, I4, M6, Q2, Q3; /home/jhan/workspace/intel-AMX/exec/amd-fix-20261128/README.md:233-234 (Ubuntu 24.04 with C library 2.39 on the host sw-dev-01)",
+   "machine": "n/a",
+   "program_file": "n/a",
+   "recomputed": "M6 shows (d) by experiment; Q2 shows (a) by measurement"
+  }
+ ],
+ "gaps": [
+  "No measured position (rip, rsp, fs_base of the pool workers) of any tron program on the Intel machine delphi-3b35. Measurement: the ptrace sampler runs of block P (exec/pr5666-intel-amd-20261201/specs/P.spec). For each run record: sha256 of the program file, the environment of the process (GLIBC_TUNABLES, LD_PRELOAD, LD_AUDIT, TRON_AMX_DISABLE), /proc/<pid>/maps (library list and stack mappings), thread names (pool workers end with 'worker'), and per sample rip, rsp, fs_base. Read out only samples with rip inside the kernel body (start and size from nm of that exact file, after the prologue). Report rsp modulo 4,096 with its share of the samples, fs_base modulo 4,096 (expected 1,600), top of the stack mapping - fs_base (expected 2,496) and fs_base - rsp. Array offsets = rsp + frame bytes of the listing of that file (build M Muse Glimmer: +1,472 and +9,664; PR head: +6,400 and +14,592).",
+  "No position measurement of the same program file on both CPU types. The AMD position data are for rinzler files; the Intel runs use runtron. Measurement: the same sampler on the same runtron file on an AMD machine, or the same rinzler file under the sampler on delphi-3b35.",
+  "The PT_TLS headers and package versions of the libraries with TLS on the test machines are not recorded (delphi-3b35, andoria-11, andoria-07, andoria-b1a3). Measurement on each machine: readelf -lW of libjemalloc.so.2, libc.so.6, libstdc++.so.6, libunwind.so.8, libuuid.so.1, libudev.so.1 under /usr/lib/x86_64-linux-gnu, and dpkg -l libc6 libstdc++6 libjemalloc2 libunwind8 libuuid1 libudev1.",
+  "sizeof(struct pthread) and the frame of start_thread are read for glibc 2.35-0ubuntu3.14 only. For 2.35-0ubuntu3.15 (delphi-3b35) there is the indirect evidence of the coordinator's test program; for 2.35-0ubuntu3.18 (andoria-07, andoria-11) the indirect evidence of the 14 reproduced measurements. Measurement: run the test program tlsprobe on each machine (it prints top - tp and tp - entry), or read the symbol _thread_db_sizeof_pthread and disassemble start_thread there.",
+  "The frame of the libstdc++ start routine (24 bytes) is read on the agent machine only. Measurement: disassembly of libstdc++.so.6 on each test machine, or a std::thread variant of the test program.",
+  "The environment of the engine processes under the nightly service (GLIBC_TUNABLES, LD_PRELOAD, LD_AUDIT) is not in the files. Measurement: /proc/<pid>/environ of a nightly engine, read by its owner.",
+  "The call chain of the nightly rinzler files is assumed equal to our builds (the files have no symbols). The 14 reproduced measurements are consistent with it. Measurement: match the chain functions by bytes (exec/amd-regress-20261127/symbolize-by-bytes.py) and read their prologues.",
+  "andoria-b1a3: the libc6 package build and any array or stack pointer position are not recorded in the files I read.",
+  "I read the upstream glibc-2.35 tag, not the Ubuntu source package 2.35-0ubuntu3.x. The behaviour was checked by experiment on 2.35-0ubuntu3.14 only.",
+  "Q2 (does the speed on the Intel CPU depend on the place) is not my task. I add two exploring leads only (facts Q6 and Q7)."
+ ],
+ "notes_for_coordinator": [
+  "Trap, the rule fitted on rinzler does not carry over to runtron. '(64 - TLS rounded up to 64 - frame) modulo 4,096' holds for the four rinzler files because their library TLS blocks plus the surplus round to exactly 8,192 bytes. For runtron the sum rounds to 8,064 bytes: runtron does not load libuuid.so.1 (80 bytes), and libunwind (16) and libstdc++ (32) fit into the 48-byte alignment gap after its 10,384-byte block. So the constant for runtron is 192 for Muse Glimmer and 384 for llama-3.1-8b, in place of 64 and 256.",
+  "Your README exec/pr5666-intel-amd-20261201/README.md line 66 predicts for block P, build M: stack pointer 384 and arrays at 1,856 at the default, 2,944 and 320 at the setting 2,048. My computation gives stack pointer 512 and arrays at 1,984 at the default, 3,072 and 448 at the setting 2,048. Exact check values for the sampler: fs_base modulo 4,096 = 1,600; fs_base - rsp inside the Muse Glimmer kernel = 33,856 bytes at the default and 35,392 bytes at the setting 2,048. Build M with AMX on: the same values as with AMX off. Builds E and S: stack pointer 0 modulo 4,096 (and rsp,-4096 in runtron of both); build S arrays at 2,304. If block P shows 384 and 1,856, a library on delphi-3b35 has another TLS size or load order than on the agent machine: then read the PT_TLS headers there.",
+  "For the reply to the reviewer: the mechanics do not support 'the same data lie at another place on Intel than on AMD' for one program file. The same file is expected at the same offset on both. The place differs between program files (nightly rinzler against our build, rinzler against runtron, commit against commit), and the PR claim is that the AMD CPU reacts to the place. State clearly that the place is measured on AMD and computed for Intel until block P is read.",
+  "The Intel scans of 2026-11-28 (gscan-m.json) are runtron runs in steps of 512 bytes. By the computed offsets only one of the 8 settings (2,048, offset 448) lies in the AMD slow range 0 to 640 for Muse Glimmer. The README sentence 'no position effect of the AMD size is seen on the Intel CPU' rests on that one point, one run per setting.",
+  "The note in h/tron/models/self_attention.hpp lines 210-214 names 'the thread-local storage of the program and the frames of the callers' as what moves the stack pointer. Also in the sum: the TLS blocks of the shared libraries loaded at start (libjemalloc.so.2 with 6,216 bytes is the largest), the glibc surplus and its tunables, sizeof(struct pthread), and the frames of start_thread and of the libstdc++ start routine. The docstring of tls-test-summary.py calls the constant 'the frames of the callers'; it holds these parts too.",
+  "My memory of sizeof(struct pthread) was 2,304; the value read from libc.so.6 of 2.35-0ubuntu3.14 is 2,496. Do not quote 2,304.",
+  "LD_AUDIT surprise: with one audit module the test program moved by 128 bytes, not by 288. The loader then fixes the static TLS size before the libraries are loaded (elf/rtld.c:1798-1802 calls init_tls early), so their TLS goes into the surplus. Not relevant unless somebody sets LD_AUDIT.",
+  "Scratch files of this work (the scratchpad is not durable; copy what you want to keep): /tmp/claude-0/-home-jhan-workspace-intel-AMX-muse-glimmer/bcce4ec2-7119-4cba-beb7-37dbeb925f9a/scratchpad/evidence-map/mech/ holds tlsprobe.c, tlsprobe-raw-output.txt, static_tls.py, chain.py, predict.py, predict-output.txt, verify_amd.py, verify-amd-output.txt, samecode.py, chain-m-G.txt, chain-m-L.txt, chain-XY.txt, chain-r.txt, recheck-array-address-andoria-07.txt, recheck-sp-andoria-11.txt and the folder emu/ (stubjem.s, audit.c, emu-raw-output.txt, env-effects-raw-output.txt). One level up: callers.py, spmoves.py, sitecheck.py, nm-{m,r}-{rinzler,runtron}.txt, glibc-src/ (upstream glibc-2.35 files), dl-jemalloc/ and dl-tbb/ (Ubuntu packages from archive.ubuntu.com, read with readelf only, never executed). The folder is shared with other subagents.",
+  "Command lines, all read only and light: python3 -B <mech>/static_tls.py <program> --lib-dir <dir> ... [--opt N] [--closure] (below 1 s); nm --print-size --defined-only <elf> > <file> (about 5 s per program), then python3 -B <mech>/chain.py <elf> <nm-file> <kernel address hex> (about 3 s); python3 -B <mech>/predict.py; python3 -B <mech>/verify_amd.py (below 1 s). Test program: gcc -O1 -fno-omit-frame-pointer -pthread [-DTLS_BYTES=n] tlsprobe.c -o tlsprobe; one run takes a few milliseconds on one CPU and opens no card. If you run it on delphi-3b35, run it outside the CPUs of the engine or between runs (your own deviation note of 20:22).",
+  "A cheap extra check on delphi-3b35 that needs no engine: rebuild the emulation there with the real libjemalloc.so.2 by full path (same link line as mech/emu, without the stand-in) and compare the entry offset with 3,416 (runtron-like) and 1,304 (rinzler-like). It measures the stack top for the real library set of that machine.",
+  "Kernel symbols for the read-out: build M runtron Muse Glimmer tp4 kernel at 0x12d6210, size 0x337d; build M rinzler 0x193eac0; build R and S runtron 0x12d6630, size 0x3587; build E runtron 0x12d69b0, size 0x3551. The prologue ends after the first 0x18 bytes (0x1b for the placed kernels). Each model has 3 kernel copies; the tp4 slug uses the copy with tp4_min512_tensor.",
+  "Stale or loose statements found: exec/amd-fix-20261128/README.md says 'This is the code path that the AMD CPU runs' for the Intel AMX-off scan; true for the kernel code, but the program was runtron and the place was another one than in the AMD runs. The staged folders hold no runtron although the task text expected it there; runtron is in the build trees.",
+  "The upstream glibc text was fetched from raw.githubusercontent.com/bminor/glibc at tag glibc-2.35 with curl. Points that I state from memory are marked in fact I6b. Time of this work: 2026-12-01 about 20:05 to 20:55 UTC; block P had not run at 20:41 UTC."
+ ]
+}

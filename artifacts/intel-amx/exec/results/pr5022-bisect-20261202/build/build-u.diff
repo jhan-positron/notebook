@@ -1,0 +1,33 @@
+diff --git a/h/tron/kernels/amx_attn_iface.hpp b/h/tron/kernels/amx_attn_iface.hpp
+index c5224bbac1..f21c7759ac 100644
+--- a/h/tron/kernels/amx_attn_iface.hpp
++++ b/h/tron/kernels/amx_attn_iface.hpp
+@@ -147,7 +147,11 @@ static_assert(Q_PACK_ELEMS_2048 == 2048, "the constant's name states its value")
+ // shape, 4 query heads x 128 dims per KV head (see
+ // Note [AMX attention dispatch]).
+ constexpr bool shape_ok(size_t model_head_size, size_t model_kv_mul) noexcept {
+-  return model_head_size == HEAD_SIZE_128 && model_kv_mul == GROUP_HEADS_4;
++  // BISECT BUILD of PR 5022, never merged: the gate line of PR 5022 alone. kv_mul 16 is accepted, so the AMX
++  // branch is compiled into the attention kernel of Muse Glimmer. The kernels of this commit serve 4 heads
++  // only, so the result on a machine with AMX would be wrong. The build is for the AMD CPU, where the
++  // branch never runs.
++  return model_head_size == HEAD_SIZE_128 && (model_kv_mul == GROUP_HEADS_4 || model_kv_mul == 16);
+ }
+ 
+ // The scalar half of the gate: pack_q_group_128x4 takes `const bf16*` and
+diff --git a/src/tron/kernels/amx_attn.cpp b/src/tron/kernels/amx_attn.cpp
+index 9ee1dbaf2c..aafd887126 100644
+--- a/src/tron/kernels/amx_attn.cpp
++++ b/src/tron/kernels/amx_attn.cpp
+@@ -230,6 +230,11 @@ void weights_times_v_128x4(
+   // zero padding (never written after thread init), so the padded tile rows
+   // contribute nothing.
+   alignas(64) thread_local uint16_t P[TILE_ROWS_16][PAGE_TOKENS_64] = {};
++  // BISECT BUILD of PR 5022, never merged: a second thread-local buffer with the size and the alignment of P.
++  // PR 5022 made this function a template for 4 and 16 heads, so P exists twice there. The empty assembler
++  // statement takes the address of the buffer, so the compiler and the linker keep it.
++  alignas(64) thread_local uint16_t P_second[TILE_ROWS_16][PAGE_TOKENS_64] = {};
++  __asm__ volatile("" : : "r"(&P_second[0][0]));
+   for (size_t q = 0; q < GROUP_HEADS_4; q++) {
+     for (size_t c = 0; c < PAGE_TOKENS_64; c += 32) {
+       __m512 lo = _mm512_loadu_ps(exp_rows + q * row_stride_floats + c);

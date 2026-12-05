@@ -1,0 +1,40 @@
+diff --git a/h/tron/kernels/amx_attn_iface.hpp b/h/tron/kernels/amx_attn_iface.hpp
+index f91faa0634..81e397f98b 100644
+--- a/h/tron/kernels/amx_attn_iface.hpp
++++ b/h/tron/kernels/amx_attn_iface.hpp
+@@ -157,7 +157,9 @@ inline constexpr size_t Q_PACK_ELEMS_2048 = TILE_ROWS_16 * HEAD_SIZE_128;
+ static_assert(Q_PACK_ELEMS_2048 == 2048, "the constant's name states its value");
+ 
+ constexpr bool shape_ok(size_t model_head_size, size_t model_kv_mul) noexcept {
+-  return model_head_size == HEAD_SIZE_128 && group_heads_ok(model_kv_mul);
++  // BISECT BUILD of PR 5022, never merged: the gate line of PR 5022 taken out. kv_mul 16 is refused
++  // again, so the AMX branch is not compiled into the attention kernel of Muse Glimmer.
++  return model_head_size == HEAD_SIZE_128 && model_kv_mul == GROUP_HEADS_4;
+ }
+ 
+ // The scalar half of the gate: pack_q_group_128x4 takes `const bf16*` and
+diff --git a/src/tron/kernels/amx_attn.cpp b/src/tron/kernels/amx_attn.cpp
+index cecb2d6384..2764a6ad7d 100644
+--- a/src/tron/kernels/amx_attn.cpp
++++ b/src/tron/kernels/amx_attn.cpp
+@@ -180,6 +180,11 @@ void qk_rowmajor_128x4(const_k_row_major_plane_view k_page,
+   transpose_scores<group_heads>(s_transposed, s, s_stride_floats);
+ }
+ 
++// BISECT BUILD of PR 5022, never merged: one thread-local buffer P for both instantiations of
++// weights_times_v_128x4. In PR 5022 the buffer is a thread_local inside the function template, so it
++// exists once per instantiation (twice). The builds are for the AMD CPU, where the kernel never runs.
++alignas(64) static thread_local uint16_t pv_weights_one_buffer[TILE_ROWS_16][PAGE_TOKENS_64] = {};
++
+ template <size_t group_heads>
+   requires(group_heads_ok(group_heads))
+ void weights_times_v_128x4(const_v_vnni_plane_view v_page,
+@@ -195,7 +200,7 @@ void weights_times_v_128x4(const_v_vnni_plane_view v_page,
+   // A function template's thread_local exists once per instantiation, so a
+   // 4-head call never sees a 16-head call's rows. Note [Tile stores write 16
+   // rows] relies on that for its zero-row claim.
+-  alignas(64) thread_local uint16_t P[TILE_ROWS_16][PAGE_TOKENS_64] = {};
++  uint16_t (&P)[TILE_ROWS_16][PAGE_TOKENS_64] = pv_weights_one_buffer;
+   for (size_t q = 0; q < group_heads; q++) {
+     for (size_t c = 0; c < PAGE_TOKENS_64; c += 32) {
+       __m512 lo = _mm512_loadu_ps(exp_rows + q * row_stride_floats + c);

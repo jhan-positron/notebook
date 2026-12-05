@@ -1,0 +1,119 @@
+== Thu Dec  3 11:18:29 PM UTC 2026 ==
+== commit before 1a7e0b637e amx_attn.cpp: lines 205-280 ==
+205	          _mm512_unpacklo_pd(_mm512_castps_pd(t1), _mm512_castps_pd(t3)));
+206	      u[row_group][3] = _mm512_castpd_ps(
+207	          _mm512_unpackhi_pd(_mm512_castps_pd(t1), _mm512_castps_pd(t3)));
+208	    }
+209	    for (int k = 0; k < 4; k++) {
+210	      __m512 p = _mm512_shuffle_f32x4(u[0][k], u[1][k], 0x88);
+211	      __m512 q2 = _mm512_shuffle_f32x4(u[2][k], u[3][k], 0x88);
+212	      _mm512_storeu_ps(
+213	          s + k * s_stride_floats + r * 16, _mm512_shuffle_f32x4(p, q2, 0x88));
+214	    }
+215	  }
+216	}
+217	
+218	void weights_times_v_128x4(
+219	    v_vnni_view<const bf16, PAGE_TOKENS_64, HEAD_SIZE_128> v_page,
+220	    const float* exp_rows,
+221	    size_t row_stride_floats,
+222	    float* o) noexcept {
+223	  // The packed plane's first element; pair row s*16 starts s*16*2*128 elements
+224	  // later (Note [VNNI Packed V layout] in h/tron/tensor/v_vnni.hpp). This kernel is
+225	  // one of the two layout-specific readers allowed to take the plane address.
+226	  const bf16* const v_pairs = detail::v_vnni_access::plane(v_page);
+227	  // o holds 16 rows x 128 floats; see Note [Tile stores write 16 rows].
+228	  // P: 16 rows x 64 bf16 bit patterns (the AVX-512 convert instruction
+229	  // writes raw 16-bit lanes, so this scratch stays uint16_t); rows 4..15 are
+230	  // zero padding (never written after thread init), so the padded tile rows
+231	  // contribute nothing.
+232	  alignas(64) thread_local uint16_t P[TILE_ROWS_16][PAGE_TOKENS_64] = {};
+233	  for (size_t q = 0; q < GROUP_HEADS_4; q++) {
+234	    for (size_t c = 0; c < PAGE_TOKENS_64; c += 32) {
+235	      __m512 lo = _mm512_loadu_ps(exp_rows + q * row_stride_floats + c);
+236	      __m512 hi = _mm512_loadu_ps(exp_rows + q * row_stride_floats + c + 16);
+237	      // cvtne2ps_pbh(a, b) puts b in the low 16 lanes, so (hi, lo) keeps the
+238	      // tokens in order.
+239	      _mm512_storeu_si512(P[q] + c, (__m512i)_mm512_cvtne2ps_pbh(hi, lo));
+240	    }
+241	  }
+242	  constexpr size_t P_ROW_BYTES = PAGE_TOKENS_64 * sizeof(uint16_t);
+243	  for (int half = 0; half < 2; half++) {
+244	    _tile_zero(ACCUMULATOR_TILE_0);
+245	    _tile_zero(ACCUMULATOR_TILE_1);
+246	    _tile_zero(ACCUMULATOR_TILE_2);
+247	    _tile_zero(ACCUMULATOR_TILE_3);
+248	    for (int s = 0; s < 2; s++) {
+249	      _tile_loadd(P_TILE_4, &P[0][s * DIM_STEP_32], P_ROW_BYTES);
+250	      _tile_loadd(V_EVEN_SLICE_TILE_5,
+251	          v_pairs + s * TILE_ROWS_16 * HEAD_SIZE_128 * V_PAIR_TOKENS_2 +
+252	              (half * PV_TILES_PER_HALF_4) * DIM_STEP_32,
+253	          V_PAIR_ROW_BYTES);
+254	      _tile_dpbf16ps(ACCUMULATOR_TILE_0, P_TILE_4, V_EVEN_SLICE_TILE_5);
+255	      _tile_loadd(V_ODD_SLICE_TILE_6,
+256	          v_pairs + s * TILE_ROWS_16 * HEAD_SIZE_128 * V_PAIR_TOKENS_2 +
+257	              (half * PV_TILES_PER_HALF_4 + 1) * DIM_STEP_32,
+258	          V_PAIR_ROW_BYTES);
+259	      _tile_dpbf16ps(ACCUMULATOR_TILE_1, P_TILE_4, V_ODD_SLICE_TILE_6);
+260	      _tile_loadd(V_EVEN_SLICE_TILE_5,
+261	          v_pairs + s * TILE_ROWS_16 * HEAD_SIZE_128 * V_PAIR_TOKENS_2 +
+262	              (half * PV_TILES_PER_HALF_4 + 2) * DIM_STEP_32,
+263	          V_PAIR_ROW_BYTES);
+264	      _tile_dpbf16ps(ACCUMULATOR_TILE_2, P_TILE_4, V_EVEN_SLICE_TILE_5);
+265	      _tile_loadd(V_ODD_SLICE_TILE_6,
+266	          v_pairs + s * TILE_ROWS_16 * HEAD_SIZE_128 * V_PAIR_TOKENS_2 +
+267	              (half * PV_TILES_PER_HALF_4 + 3) * DIM_STEP_32,
+268	          V_PAIR_ROW_BYTES);
+269	      _tile_dpbf16ps(ACCUMULATOR_TILE_3, P_TILE_4, V_ODD_SLICE_TILE_6);
+270	    }
+271	    _tile_stored(ACCUMULATOR_TILE_0, o + half * 64 + 0, O_ROW_BYTES);
+272	    _tile_stored(ACCUMULATOR_TILE_1, o + half * 64 + 16, O_ROW_BYTES);
+273	    _tile_stored(ACCUMULATOR_TILE_2, o + half * 64 + 32, O_ROW_BYTES);
+274	    _tile_stored(ACCUMULATOR_TILE_3, o + half * 64 + 48, O_ROW_BYTES);
+275	  }
+276	}
+277	
+278	}  // namespace tron::amx_attn_h128g4
+== total lines ==
+278
+== grep thread_local / template / static in both commits (whole file) ==
+-- 1a7e0b637e
+52:// weights_times_v_128x4: P (the weights) loads into tile 4. V slices 0 and 2
+62:// weights_times_v_128x4 produces the 128 output dims in two 64-dim halves; each
+111:  static const bool ok = detect_and_request();
+218:void weights_times_v_128x4(
+232:  alignas(64) thread_local uint16_t P[TILE_ROWS_16][PAGE_TOKENS_64] = {};
+-- 67a380d9c0
+50:// weights_times_v_128x4: P (the weights) loads into tile 4. V slices 0 and 2
+57:// weights_times_v_128x4 produces the 128 output dims in two 64-dim halves; each
+106:  static const bool ok = detect_and_request();
+124:template <size_t group_heads>
+125:  requires(group_heads_ok(group_heads))
+144:template <size_t group_heads>
+145:  requires(group_heads_ok(group_heads))
+183:template <size_t group_heads>
+184:  requires(group_heads_ok(group_heads))
+185:void weights_times_v_128x4(const_v_vnni_plane_view v_page,
+195:  // A function template's thread_local exists once per instantiation, so a
+198:  alignas(64) thread_local uint16_t P[TILE_ROWS_16][PAGE_TOKENS_64] = {};
+245:template void pack_q_group_128x4<GROUP_HEADS_4>(const bf16*, bf16*) noexcept;
+246:template void pack_q_group_128x4<GROUP_HEADS_16>(const bf16*, bf16*) noexcept;
+247:template void qk_rowmajor_128x4<GROUP_HEADS_4>(
+249:template void qk_rowmajor_128x4<GROUP_HEADS_16>(
+251:template void weights_times_v_128x4<GROUP_HEADS_4>(
+253:template void weights_times_v_128x4<GROUP_HEADS_16>(
+== diff of the P line between the commits ==
+39:+template <size_t group_heads>
+40:+  requires(group_heads_ok(group_heads))
+64:+template <size_t group_heads>
+65:+  requires(group_heads_ok(group_heads))
+112:+template <size_t group_heads>
+113:+  requires(group_heads_ok(group_heads))
+127:+  // A function template's thread_local exists once per instantiation, so a
+130:   alignas(64) thread_local uint16_t P[TILE_ROWS_16][PAGE_TOKENS_64] = {};
+141:+template void pack_q_group_128x4<GROUP_HEADS_4>(const bf16*, bf16*) noexcept;
+142:+template void pack_q_group_128x4<GROUP_HEADS_16>(const bf16*, bf16*) noexcept;
+143:+template void qk_rowmajor_128x4<GROUP_HEADS_4>(
+145:+template void qk_rowmajor_128x4<GROUP_HEADS_16>(
+147:+template void weights_times_v_128x4<GROUP_HEADS_4>(
+149:+template void weights_times_v_128x4<GROUP_HEADS_16>(

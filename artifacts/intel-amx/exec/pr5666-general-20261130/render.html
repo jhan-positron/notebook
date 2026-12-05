@@ -1,0 +1,201 @@
+<!--
+  Rendered page (open in browser):
+  https://htmlpreview.github.io/?https://github.com/jhan-positron/notebook/blob/main/artifacts/intel-amx/exec/pr5666-general-20261130/render.html
+  Backup renderer:
+  https://raw.githack.com/jhan-positron/notebook/main/artifacts/intel-amx/exec/pr5666-general-20261130/render.html
+-->
+<p dir="auto"><strong>Short version</strong></p>
+<p dir="auto">Agreed: this PR is a specific fix for one kernel, and it was not written as the infra. A general solution needs one rule (the speed of a CPU kernel must not depend on where its stack data lies) and five steps that enforce it: detect, locate, place, guard and re-check. The tests of this work show these steps on existing variables of the attention kernel, and they show what is missing before a declared variable can be placed with no measurement.</p>
+<details>
+<summary>Words used here</summary>
+<ul dir="auto">
+<li><strong>Infra</strong>: the shared code and tools for data placement that the comment above asks for.</li>
+<li><strong>Kernel</strong>: the compiled attention function of one model shape: <code class="notranslate">apply_page_range</code> with <code class="notranslate">apply_page_tok</code> inlined into it. The Muse Glimmer 30B kernel has 16 query heads per key head, and the llama-3.1-8b kernel has 4.</li>
+<li><strong>AMD CPU, Intel CPU</strong>: AMD EPYC 9654 and Intel Xeon 6962P, the CPU models of the test machines.</li>
+<li><strong>Dotter loop</strong>: the loop of the kernel that computes the dot products with AVX instructions. The other path of the kernel uses AMX. AVX and AMX are CPU instruction sets, and only the Intel CPU has AMX.</li>
+<li><strong><code class="notranslate">s_pages</code>, <code class="notranslate">dot_q</code></strong>: the two work arrays of the dotter loop. They hold the scores and the copies of the query vectors.</li>
+<li><strong>Wrapper</strong>: the type <code class="notranslate">page_placed&lt;T, offset&gt;</code> of this PR. It gives a local variable a constant offset.</li>
+<li><strong>Offset</strong>: the start address of a variable modulo 4,096 bytes (one memory page).</li>
+<li><strong>Fast offset</strong>: an offset whose layer time is at most T above the fastest offset of the same scan.</li>
+<li><strong>Premium location</strong>: a fast offset, in the word of the comment above.</li>
+<li><strong>Stack position</strong>: the place of the stack frames of a worker thread, modulo 4,096 bytes. A setting of glibc (the C library), <code class="notranslate">GLIBC_TUNABLES=glibc.rtld.optional_static_tls=&lt;bytes&gt;</code>, moves it without a rebuild.</li>
+<li><strong>Layer time</strong>: the time of one attention layer on the CPU, from <code class="notranslate">TRON_ATTN_STATS=1</code>, in microseconds (us).</li>
+<li><strong>Decode rate</strong>: generated tokens per second per user.</li>
+<li><strong>Spread</strong>: the slowest layer time of a scan minus the fastest.</li>
+<li><strong>T</strong>: the limit for a spread. It is half of the nightly loss (the drop of the nightly test on 2026-11-26), as time per layer: 2.6 us for Muse Glimmer 30B with 8 users, and 5.3 us for llama-3.1-8b with 32 users.</li>
+<li><strong>Interval, paired runs</strong>: a paired run measures both sides of a comparison one after the other. The interval is the 97.5 % interval of the paired differences.</li>
+<li><strong>Base build</strong>: a build of the base commit of this PR.</li>
+</ul>
+</details>
+<h3 dir="auto">The general design</h3>
+<pre class="notranslate"><code class="notranslate">rule: the speed of a kernel must not depend on where
+      its stack data lies
+  |
+  v
+1 detect -&gt; 2 locate -&gt; 3 place -&gt; 4 guard -&gt; 5 re-check
+</code></pre>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Step</th>
+<th>What it does</th>
+<th>State today</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 Detect</td>
+<td>Scan 16 stack positions of a finished build with the glibc setting. A kernel passes when its spread is at most T.</td>
+<td>Scripts of the fix work, outside this repository. 22 to 37 minutes per scan [Ref2].</td>
+</tr>
+<tr>
+<td>2 Locate</td>
+<td>A test build reads the offset of one variable from the environment. One variable moves, and all others stay.</td>
+<td>Two hand-written test builds [Ref2].</td>
+</tr>
+<tr>
+<td>3 Place</td>
+<td>Declare the variable through the wrapper. One table row per kernel holds its measured offset.</td>
+<td>This PR: one row.</td>
+</tr>
+<tr>
+<td>4 Guard</td>
+<td>A unit test reads the real address in the production kernel. It fails when the variable leaves its offset.</td>
+<td>This PR: one kernel.</td>
+</tr>
+<tr>
+<td>5 Re-check</td>
+<td>Repeat the scan of step 2 for a row after a change of its kernel, of the compiler or of the CPU model. Step 1 cannot do this: a variable at a constant slow offset passes it.</td>
+<td>Not done. The source note of this PR says how to measure [Ref4].</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<p dir="auto">Step 1 is the general part. It moves all stack data of all threads together. So nobody needs to know the variable in advance.</p>
+<p dir="auto">The recipe for a code change:</p>
+<ul dir="auto">
+<li>A new work array starts as a plain local (an ordinary local variable).</li>
+<li>Step 1 runs as a regular check. The thread-local storage of the whole program sets the stack position, so a change in another part of the program can move the data of a kernel.</li>
+<li>Steps 2 to 4 run only for a kernel that fails step 1.</li>
+</ul>
+<h3 dir="auto">The steps on existing variables</h3>
+<ul dir="auto">
+<li><strong>Step 1 on two existing builds.</strong> In single runs the spread of the base build is above T for both kernels: 3.2 us for Muse Glimmer 30B (T is 2.6 us) and 56.4 us for llama-3.1-8b (T is 5.3 us). A test build with the score array at a measured offset is within T: 1.0 us and 4.5 us [Ref2].</li>
+<li><strong>Step 2 on three existing variables.</strong> The place of <code class="notranslate">s_pages</code> changes the speed in both kernels: 4.60 us and 20.42 us per layer between two offsets, about 2 % of the layer time each. The place of <code class="notranslate">dot_q</code> does not: 0.15 us, and its interval contains 0 [Ref2].</li>
+<li><strong>Steps 3 and 4 on two existing variables.</strong> <code class="notranslate">s_pages</code> of Muse Glimmer 30B has the row of this PR. <code class="notranslate">s_pages</code> of llama-3.1-8b had a second row in the first commit of this PR, <code class="notranslate">3a2ab20de8</code>. That row removed the dependence on the stack position on the AMD CPU, and it cost 0.59 % of the decode rate on the Intel CPU with AMX. So the second commit removed it [Ref1] [Ref2].</li>
+</ul>
+<details>
+<summary>The measurements, with intervals and limits</summary>
+<p dir="auto"><strong>Step 1</strong>: the spread over 16 stack positions on the AMD CPU [Ref2].</p>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Build</th>
+<th>Muse Glimmer 30B (T is 2.6 us)</th>
+<th>llama-3.1-8b (T is 5.3 us)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Base build</td>
+<td>3.2 us (1.4 %)</td>
+<td>56.4 us (6.0 %)</td>
+</tr>
+<tr>
+<td>Test build with the score array at a measured offset</td>
+<td>1.0 us (0.5 %)</td>
+<td>4.5 us (0.5 %)</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<ul dir="auto">
+<li>Each position has one run. So the table alone decides nothing, and the paired runs below decide.</li>
+<li>Paired runs at two stack positions, as change of the decode rate [Ref1] [Ref2]:
+<ul dir="auto">
+<li>Base build: -1.19 % for Muse Glimmer 30B (interval -1.58 % to -0.80 %), and -3.67 % for llama-3.1-8b (-3.82 % to -3.52 %).</li>
+<li>With the array placed: -0.02 % for Muse Glimmer 30B (-0.42 % to +0.38 %), and +0.13 % for llama-3.1-8b (-0.17 % to +0.42 %).</li>
+</ul>
+</li>
+<li>Limit: the scan steps by 256 bytes, so it can miss the slowest position. It shows 3.2 us for Muse Glimmer 30B, and step 2 shows 4.60 us.</li>
+<li>Limit: it tests stack data only. Insufficient data for heap data and static data: no test of this work moved them.</li>
+<li>Limit: T comes from this one incident. A regular check needs a limit with a basis of its own.</li>
+</ul>
+<p dir="auto"><strong>Step 2</strong>: each variable moved alone on the AMD CPU [Ref2].</p>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Variable</th>
+<th>Kernel</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code class="notranslate">s_pages</code></td>
+<td>Muse Glimmer 30B</td>
+<td>Offset 512 is 4.60 us per layer slower than offset 2,304 (interval 3.55 to 5.65 us).</td>
+</tr>
+<tr>
+<td><code class="notranslate">dot_q</code></td>
+<td>Muse Glimmer 30B</td>
+<td>Offset 512 against 2,304: +0.15 us (interval -0.91 to +1.20 us). No effect.</td>
+</tr>
+<tr>
+<td><code class="notranslate">s_pages</code></td>
+<td>llama-3.1-8b</td>
+<td>Offset 3,712 is 20.42 us per layer slower than offset 2,944 (interval 15.84 to 25.00 us).</td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<ul dir="auto">
+<li>Two buffers of the AMX path were moved on the Intel CPU. All four intervals of their comparisons contain 0 [Ref2].</li>
+</ul>
+<p dir="auto"><strong>Steps 3 and 4</strong>: the code of this PR.</p>
+<div class="highlight highlight-source-c++" dir="auto"><pre class="notranslate"><span class="pl-c"><span class="pl-c">//</span> A table row, and the declaration in the kernel.</span>
+{.<span class="pl-smi">kv_mul</span> = <span class="pl-c1">16</span>, .<span class="pl-smi">head_size</span> = <span class="pl-c1">128</span>, .<span class="pl-smi">offset</span> = <span class="pl-c1">2304</span>},  <span class="pl-c"><span class="pl-c">//</span> Muse Glimmer 30B</span>
+page_placed&lt;tensor&lt;operation_kv_mul, page::page_size&gt;, array_offset&gt; s_placed;</pre></div>
+<ul dir="auto">
+<li>The PR also wraps <code class="notranslate">dot_q</code>, which shows no effect. The tested build had both arrays wrapped, and the PR keeps the tested form.</li>
+<li>The llama-3.1-8b row (offset 3,008), AMD CPU: the build with that row no longer depends on the stack position (the +0.13 % above). At the default stack position its decode rate is 3.91 % above the base build (interval +3.60 % to +4.23 %) [Ref2].</li>
+<li>The same row, Intel CPU with AMX: the decode rate is 0.59 % below the base build (interval -0.97 % to -0.21 %, 8 paired runs) [Ref1].</li>
+</ul>
+</details>
+<h3 dir="auto">What is missing before "declare it and it is placed"</h3>
+<ol dir="auto">
+<li><strong>No rule gives the offset.</strong> A premium location is valid for one loop: offset 2,304 of this PR is one of the slowest offsets of llama-3.1-8b [Ref2]. The cause inside the CPU is not known [Ref3]. So every row needs scans on both CPU models.</li>
+<li><strong>The wrapper has a cost in the second kernel.</strong> It aligns the whole stack frame of the kernel to 4,096 bytes, and the Intel loss above was measured with this form. A test form without the aligned frame showed no loss on the Intel CPU. With that form, the llama-3.1-8b kernel depended on the stack position again on the AMD CPU [Ref2].</li>
+</ol>
+<details>
+<summary>The numbers behind these two points</summary>
+<ul dir="auto">
+<li>Muse Glimmer 30B is fast at the offsets 768 to 3,840 bytes, and llama-3.1-8b at 2,816 to 3,200 bytes [Ref4].</li>
+<li>At offset 2,304, llama-3.1-8b takes 986 us per layer, against 942 us at its fastest offset (single runs) [Ref2].</li>
+<li>The offset is a compile-time constant. So one offset applies on every CPU model that runs the binary, and it must be fast on each.</li>
+<li>The test form without the aligned frame, Intel CPU with AMX: -0.16 % decode rate against the base build (interval -0.42 % to +0.10 %) [Ref2].</li>
+<li>The same form, AMD CPU, llama-3.1-8b: +5.73 us per layer between two stack positions (interval +1.74 to +9.72 us, 4 paired runs) [Ref2].</li>
+<li>Hypothesis: other stack data of that kernel has an effect too. A scan that moves the frame of the kernel with <code class="notranslate">s_pages</code> fixed would test it. Step 2 cannot move data that has no name.</li>
+</ul>
+</details>
+<p dir="auto">So the infra can make a place declared and tested today. It cannot choose the place by itself yet.</p>
+<h3 dir="auto">Proposed work</h3>
+<ul dir="auto">
+<li><strong>A. Find the cause.</strong> The first comment asked for it, and the plan exists [Ref3]. The result can replace the table by a rule, or replace the placement by a change of the loop.</li>
+<li><strong>B. Detect.</strong> Run step 1 as a regular check for Muse Glimmer 30B and llama-3.1-8b, under the load of the nightly test. It needs no source change.</li>
+<li><strong>C. Place the second kernel.</strong> Find a form that passes for llama-3.1-8b on both CPU models. Candidates, not built: the array in the scratch memory of the worker (<code class="notranslate">attn_accum</code>), or separate stack frames for the AMX path and the dotter loop.</li>
+<li><strong>D. Move the infra into shared code</strong>, after C: the wrapper in <code class="notranslate">h/common/</code>, step 2 as a build mode of the wrapper, and the five steps as its source note.</li>
+<li><strong>The target after D:</strong> a developer declares a work array through the wrapper, and a tool runs steps 1 and 2 on both CPU models and writes the row.</li>
+</ul>
+<p dir="auto"><strong>Decision for the reviewer:</strong> does this PR wait for A to C, or does it continue as the fix of one kernel?</p>
+<p dir="auto">Recommendation: continue this PR, and start A and B in parallel.</p>
+<ul dir="auto">
+<li>This differs from the preference in the comment.</li>
+<li>While the PR waits, the nightly decode rate of Muse Glimmer 30B stays 1.6 % to 1.9 % lower on the AMD CPU [Ref1].</li>
+<li>The measured offset and the test stay valid for the general form.</li>
+<li>Whether the general form keeps this wrapper is not known before C.</li>
+</ul>
+<h3 dir="auto">References</h3>
+<ul dir="auto">
+<li>[Ref1] The description of this PR, sections "Short version", "Performance" and "Open items".</li>
+<li>[Ref2] The test record of the fix work, 2026-11-28 to 2026-11-30: <code class="notranslate">intel-AMX/exec/amd-fix-20261128/README.md</code>, rows S3a, S3b, S3c, "S5 item 1", "S5 item 3", S7 and the rows of build I. It is a local file of the PR author, in no repository. The numbers above are recomputed from its result files.</li>
+<li>[Ref3] The earlier comment on the cause: <a class="issue-link js-issue-link" data-error-text="Failed to load title" data-id="6689049046" data-permission-text="Title is private" data-url="https://github.com/positron-ai/tron/issues/5666" data-hovercard-type="pull_request" data-hovercard-url="/positron-ai/tron/pull/5666/hovercard?comment_id=7287267187&amp;comment_type=issue_comment" href="https://github.com/positron-ai/tron/pull/5666#issuecomment-7287267187">#5666 (comment)</a></li>
+<li>[Ref4] <code class="notranslate">Note [Placement of the attention work arrays]</code> in <code class="notranslate">h/tron/models/self_attention.hpp</code> of this PR.</li>
+</ul>

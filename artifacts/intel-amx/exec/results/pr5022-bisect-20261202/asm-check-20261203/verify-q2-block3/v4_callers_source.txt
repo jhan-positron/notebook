@@ -1,0 +1,129 @@
+ 1526        page_share::page_visit_counts visit_counts;
+ 1527  #endif
+ 1528  #ifdef TRON_AMX_DISPATCH
+ 1529        // AMX fast path for eligible models; see Note [AMX attention dispatch].
+ 1530        // Each token's Q group is packed once per call, at its first page that passes
+ 1531        // the outer checks below (visible, inside the window) and before that
+ 1532        // page's dense predicate; later pages reuse it (packed_amx_query). The
+ 1533        // tile configuration is held for the whole call (one uninterrupted
+ 1534        // region).
+ 1535        constexpr bool amx_eligible =
+ 1536            amx_attn_h128g4::eligible<typename model::activation_scalar>(
+ 1537                geometry.kv.head_size, geometry.kv_mul());
+ 1538        const bool amx_on = amx_eligible && amx_attn_h128g4::available();
+ 1539        // Packed-Q storage: this worker's scratchpad slots (attn_accum::amx_qpack),
+ 1540        // one 4096-byte slot per token of the minibatch, indexed by
+ 1541        // batch_job_ix like v_stars. Only this worker touches attn[scratchpad]
+ 1542        // during this call (Note [Attention workers are the last pool workers]).
+ 1543        auto& amx_qpack = attn[scratchpad].amx_qpack;
+ 1544        // Which tokens of this call already have their Q group packed. A
+ 1545        // std::bitset rather than mask_t because mask_t<N> exists for N <= 128,
+ 1546        // 512 and 4096 only, while max_minibatch_size is set per plugin: 128 in
+ 1547        // llama.hpp, 1024 for the mock plugin and every ingested plugin.
+ 1548        std::bitset<max_minibatch_size> amx_packed;
+ 1549        if (amx_on) {
+ 1550          TRON_ASSERT_LE(items.size(), max_minibatch_size);
+ 1551          // Zero-filled new slots satisfy the packer's padding contract
+ 1552          // (amx_attn_iface.hpp).
+ 1553          amx_qpack.resize(items.size());
+ 1554          amx_attn_h128g4::begin_region();
+ 1555        }
+ 1556        // Release the tile configuration on every exit from this function,
+ 1557        // including an early return added later.
+ 1558        tron::finally end_amx_region([&] {
+ 1559          if (amx_on) amx_attn_h128g4::end_region();
+ 1560        });
+ 1561  #endif
+ 1562        for (page_id page_ix : page_range) {
+  ...
+ 1624            token_scratchpad_ref<geometry> sp =
+ 1625                token_scratchpad_ref_at<geometry>(scratchpad, batch_job_ix);
+ 1626            bool was_valid = sp.is_valid_for(kv_head);
+ 1627            const bf16* amx_qp = nullptr;
+ 1628  #ifdef TRON_AMX_DISPATCH
+ 1629            if constexpr (amx_eligible) {
+ 1630              if (amx_on) {
+ 1631                amx_qp = packed_amx_query<geometry>(
+ 1632                    amx_qpack[batch_job_ix].v, amx_packed, batch_job_ix, kv_head, q);
+ 1633              }
+ 1634            }
+ 1635  #endif
+ 1636            const page_tok_result visit = apply_page_tok<geometry>(was_valid, page,
+ 1637                operation, operation_scale, kv_head, q, q_tok, sp, tok_ix,
+ 1638                page_begin_hint, sliding_window_size, run_visible_in_software, amx_qp);
+ 1639            const int relevant_k_tokens = visit.relevant_k_tokens;
+ 1640            page_end_hint = visit.hint;
+ 1641            if (stats_enabled) {
+ 1642              stats_tally.record(visit.served, relevant_k_tokens, page::page_size);
+ 1643              path_bits[tok_ix.i] |= attn_stats::path_bit(visit.served);
+ 1644            }
+ 1645  #ifdef TRON_PAGE_SHARE_COUNTERS
+ 1646            if (relevant_k_tokens > 0) n_relevant_query_tokens++;
+ 1647  #endif
+ 1648            if (relevant_k_tokens > 0 && !was_valid) {
+ 1649              // Mark valid only once a real score has landed: m_star must have
+ 1650              // advanced past the -inf identity for at least one head in the
+  ...
+ 1676        }
+ 1677      }
+ 1678  
+ 1679  #ifdef TRON_AMX_DISPATCH
+ 1680      // Returns this token's packed Q group for kv_head, packing it on the first
+ 1681      // request of the call (`packed` records which tokens are done). `slot` is
+ 1682      // the token's 4096-byte buffer in the worker's attn_accum::amx_qpack; the
+ 1683      // packer reads q as bf16 (see query_scalar_ok).
+ 1684      template <attention_geometry geometry>
+ 1685      TRON(inline)
+ 1686      const bf16* packed_amx_query(bf16* slot,
+ 1687          std::bitset<max_minibatch_size>& packed,
+ 1688          size_t batch_job_ix,
+ 1689          size_t kv_head,
+ 1690          const auto& q) noexcept {
+ 1691        static_assert(amx_attn_h128g4::query_scalar_ok<typename model::activation_scalar>,
+ 1692            "the AMX query packer reads q.data as bf16");
+ 1693        constexpr size_t operation_kv_mul = geometry.kv_mul();
+ 1694        if (!packed.test(batch_job_ix)) {
+ 1695          amx_attn_h128g4::pack_q_group_128x4<operation_kv_mul>(
+ 1696              q.data + kv_head * operation_kv_mul * geometry.kv.head_size, slot);
+ 1697          packed.set(batch_job_ix);
+ 1698        }
+ 1699        return slot;
+ 1700      }
+  ...
+ 1756        // The rows are separate 1-D tensors, because the tag is well-defined for a
+ 1757        // 1-D tensor only. See Note [Uninitialized Weight Tensors].
+ 1758        auto s_pages =
+ 1759            make_array_of<tensor<page::page_size>, operation_kv_mul>(uninitialized);
+ 1760        // Both kernels take &s_pages[0][0] with row stride page_size.
+ 1761        static_assert(
+ 1762            sizeof(s_pages) == operation_kv_mul * page::page_size * sizeof(float),
+ 1763            "the AMX kernels read s_pages as one block: rows must be consecutive");
+ 1764        amx_attn_h128g4::qk_rowmajor_128x4<operation_kv_mul>(
+ 1765            pg.template k<geometry.kv>(slot, kv_head), q_packed, &s_pages[0][0],
+ 1766            page::page_size);
+ 1767        // Scale (or softcap), page max, exp and sum per head: the same math as
+ 1768        // the dotter epilogue in apply_page_tok, on the AMX scores.
+  ...
+ 1870        // Start from the range hint; advance through entries.
+ 1871        bool query_visible = run_visible_in_software ? range_hint->visible(job_ix)
+ 1872                                                     : range_hint->sw_required(job_ix);
+ 1873  #ifdef TRON_AMX_DISPATCH
+ 1874        // Two gates decide here whether this (query, page) pair takes the AMX
+ 1875        // path: a packed Q must exist (it is null when AMX is unavailable or
+ 1876        // disabled) and the page must be dense (is_dense_amx_page). When both
+ 1877        // hold, apply_dense_amx_page does the whole page (QK, softmax step, PV,
+ 1878        // accumulator update) and we return; every other pair falls through to
+ 1879        // the dotter loop below. The `if constexpr` keeps the AMX code out of
+ 1880        // every other geometry's and activation type's instantiation. See
+ 1881        // Note [AMX attention dispatch].
+ 1882        if constexpr (amx_attn_h128g4::eligible<typename model::activation_scalar>(
+ 1883                          operation_head_size, operation_kv_mul)) {
+ 1884          if (amx_q_packed != nullptr &&
+ 1885              is_dense_amx_page(page, begin, end, query_visible, *range_hint, q_position,
+ 1886                  k_position, sliding_window_size)) {
+ 1887            apply_dense_amx_page<geometry>(
+ 1888                was_valid, page, slot, operation_scale, kv_head, sp, amx_q_packed);
+ 1889            // The hint is returned unchanged: is_dense_amx_page proved that the
+ 1890            // page's last token is below range_hint->tok_hi, so the dotter's
+ 1891            // advance (kv_idx >= tok_hi below) could not have fired for this
+ 1892            // page either.

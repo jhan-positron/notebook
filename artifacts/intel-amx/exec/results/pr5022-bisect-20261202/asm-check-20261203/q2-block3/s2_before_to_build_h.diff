@@ -1,0 +1,92 @@
+--- before the PR 1a7e0b637e
++++ source of build h
+@@ -32,8 +32,5 @@
+ namespace {
+ 
+-// The kernel shape (PAGE_TOKENS_64, HEAD_SIZE_128, GROUP_HEADS_4) and the tile
+-// shape (TILE_ROWS_16, TILE_ROW_BYTES_64) come from the interface header and
+-// are used by name below. begin_region() configures all 8 tiles with the tile
+-// shape.
++// begin_region() configures all tile registers with the shared tile shape.
+ constexpr int N_TILES_8 = 8;
+ // Tile register numbers. Tiles 0-3 are accumulator tiles: _tile_dpbf16ps adds
+@@ -127,11 +124,11 @@
+ }
+ 
++template <size_t group_heads>
++  requires(group_heads_ok(group_heads))
+ void pack_q_group_128x4(const bf16* q_group, bf16* packed) noexcept {
+-  // Writes columns 0..3 of every panel; columns 4..15 are padding the caller
+-  // keeps zero (see the contract at the declaration). One panel per 32-dim
+-  // step.
++  // See the declaration in amx_attn_iface.hpp for the packed layout contract.
+   for (size_t step = 0; step < HEAD_SIZE_128 / DIM_STEP_32; step++) {
+     for (size_t dim_pair = 0; dim_pair < DIM_STEP_32 / 2; dim_pair++) {
+-      for (size_t q_head = 0; q_head < GROUP_HEADS_4; q_head++) {
++      for (size_t q_head = 0; q_head < group_heads; q_head++) {
+         bf16* dst = packed + ((step * 16 + dim_pair) * 16 + q_head) * 2;
+         dst[0] = q_group[q_head * HEAD_SIZE_128 + step * DIM_STEP_32 + 2 * dim_pair];
+@@ -144,8 +141,10 @@
+ 
+ // S^T[64][16] = K_page . Q^T in tiles (K row-major as the A operand, packed
+-// Q as the B operand), then a transposing store of the 4 useful query rows
+-// into the caller's s buffer (UNSCALED). See Note [QK orientation] in
+-// amx_attn_iface.hpp.
+-void qk_rowmajor_128x4(const_native_k_view<PAGE_TOKENS_64, HEAD_SIZE_128> k_page,
++// Q as the B operand), then a transposing store of the group_heads useful
++// query rows into the caller's s buffer (UNSCALED). See Note [QK orientation]
++// in amx_attn_iface.hpp.
++template <size_t group_heads>
++  requires(group_heads_ok(group_heads))
++void qk_rowmajor_128x4(const_k_row_major_plane_view k_page,
+     const bf16* q_packed,
+     float* s,
+@@ -181,4 +180,5 @@
+   _tile_stored(ACCUMULATOR_TILE_3, s_transposed + 3 * TILE_FP32S, TILE_ROW_BYTES_64);
+ 
++  // BISECT BUILD of PR 5022, never merged: the transpose loop of the commit before PR 5022 (4 rows).
+   // Transpose s_transposed(64x16) -> s rows 0..3 only (width-4
+   // specialization: only the k-loop stage-2 paths for output rows 0-3 are
+@@ -216,6 +216,7 @@
+ }
+ 
+-void weights_times_v_128x4(
+-    v_vnni_view<const bf16, PAGE_TOKENS_64, HEAD_SIZE_128> v_page,
++template <size_t group_heads>
++  requires(group_heads_ok(group_heads))
++void weights_times_v_128x4(const_v_vnni_plane_view v_page,
+     const float* exp_rows,
+     size_t row_stride_floats,
+@@ -226,10 +227,10 @@
+   const bf16* const v_pairs = detail::v_vnni_access::plane(v_page);
+   // o holds 16 rows x 128 floats; see Note [Tile stores write 16 rows].
+-  // P: 16 rows x 64 bf16 bit patterns (the AVX-512 convert instruction
+-  // writes raw 16-bit lanes, so this scratch stays uint16_t); rows 4..15 are
+-  // zero padding (never written after thread init), so the padded tile rows
+-  // contribute nothing.
++  // The conversion writes bf16 bit patterns, so P uses uint16_t.
++  // A function template's thread_local exists once per instantiation, so a
++  // 4-head call never sees a 16-head call's rows. Note [Tile stores write 16
++  // rows] relies on that for its zero-row claim.
+   alignas(64) thread_local uint16_t P[TILE_ROWS_16][PAGE_TOKENS_64] = {};
+-  for (size_t q = 0; q < GROUP_HEADS_4; q++) {
++  for (size_t q = 0; q < group_heads; q++) {
+     for (size_t c = 0; c < PAGE_TOKENS_64; c += 32) {
+       __m512 lo = _mm512_loadu_ps(exp_rows + q * row_stride_floats + c);
+@@ -276,4 +277,16 @@
+ }
+ 
++// Keep these instantiations in sync with group_heads_ok() in amx_attn_iface.hpp.
++template void pack_q_group_128x4<GROUP_HEADS_4>(const bf16*, bf16*) noexcept;
++template void pack_q_group_128x4<GROUP_HEADS_16>(const bf16*, bf16*) noexcept;
++template void qk_rowmajor_128x4<GROUP_HEADS_4>(
++    const_k_row_major_plane_view, const bf16*, float*, size_t) noexcept;
++template void qk_rowmajor_128x4<GROUP_HEADS_16>(
++    const_k_row_major_plane_view, const bf16*, float*, size_t) noexcept;
++template void weights_times_v_128x4<GROUP_HEADS_4>(
++    const_v_vnni_plane_view, const float*, size_t, float*) noexcept;
++template void weights_times_v_128x4<GROUP_HEADS_16>(
++    const_v_vnni_plane_view, const float*, size_t, float*) noexcept;
++
+ }  // namespace tron::amx_attn_h128g4
+ 

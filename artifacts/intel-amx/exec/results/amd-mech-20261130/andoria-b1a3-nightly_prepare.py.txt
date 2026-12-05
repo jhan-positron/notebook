@@ -1,0 +1,272 @@
+# Copy of /opt/positron/ci/nightly_prepare.py on andoria-b1a3, read 2026-11-30 23:17 UTC (root owns it, mode 755, dated 2026-09-18).
+# It is the program of the root timer nightly-prepare (02:45 UTC). Copied as evidence for the plan. Do not run it.
+# sha256 9597ec6f0e8fb353829cfbfd32cdb05588f7bb5e26901c7e1f0f813176034732  /opt/positron/ci/nightly_prepare.py
+#!/usr/bin/env python3
+"""Restore a manually used DUT before its reserved nightly window."""
+
+import argparse
+import errno
+import fcntl
+import json
+import logging
+import os
+import signal
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from urllib.request import urlopen
+
+LOG = logging.getLogger("nightly-prepare")
+MANUAL_EXECUTABLES = {"runtron", "rinzler"}
+LIVE = Path("/opt/positron/user/config.env")
+BASELINE = Path("/etc/positron/ci/nightly-baseline.env")
+BACKUPS = Path("/var/lib/nightly-prepare/backups")
+LEASE = Path("/run/lock/systems-test-ci.lease")
+LOCK = Path("/run/lock/nightly-prepare.lock")
+
+
+class NightlyActiveError(Exception):
+    """The nightly already owns this DUT."""
+
+
+def run(*args, timeout=30):
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE, text=True, timeout=timeout).stdout
+
+
+def check_lease(path):
+    try:
+        lease = json.loads(Path(path).read_text())
+    except FileNotFoundError:
+        return
+    if float(lease["expires_at_epoch"]) > time.time():
+        raise NightlyActiveError("Active nightly lease; leaving the DUT untouched")
+
+
+def restore_baseline(baseline, live, backup_dir):
+    content = Path(baseline).read_bytes()
+    live = Path(live).resolve(strict=True)
+    info = live.stat()
+    backup_dir = Path(backup_dir)
+    backup_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    backup_dir.chmod(0o700)
+    fd, backup = tempfile.mkstemp(
+        prefix=time.strftime("config-%Y%m%dT%H%M%SZ-", time.gmtime()), suffix=".env", dir=backup_dir
+    )
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(live.read_bytes())
+    fd, staged = tempfile.mkstemp(prefix=".nightly-", dir=live.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.fchown(stream.fileno(), info.st_uid, info.st_gid)
+            os.fchmod(stream.fileno(), info.st_mode & 0o777)
+        os.replace(staged, live)
+    finally:
+        Path(staged).unlink(missing_ok=True)
+    LOG.info("Restored nightly configuration; private backup: %s", backup)
+    return Path(backup)
+
+
+def process_start(pid, proc=Path("/proc")):
+    # comm may contain spaces or parentheses; starttime is field 22.
+    return int((proc / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()[19])
+
+
+def manual_processes(proc=Path("/proc")):
+    processes = {}
+    for entry in proc.iterdir():
+        if not entry.name.isdigit() or int(entry.name) == os.getpid():
+            continue
+        try:
+            exe = Path(os.readlink(entry / "exe").removesuffix(" (deleted)")).name
+            argv = (entry / "cmdline").read_bytes().split(b"\0")
+            wrapper = (
+                exe.startswith("python")
+                and len(argv) > 1
+                and Path(os.fsdecode(argv[1])).name in MANUAL_EXECUTABLES
+            )
+            if exe in MANUAL_EXECUTABLES or wrapper:
+                processes[int(entry.name)] = process_start(entry.name, proc)
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+    return processes
+
+
+def signal_process(pid, started, sig):
+    try:
+        fd = os.pidfd_open(pid)
+        try:
+            if process_start(pid) == started:
+                signal.pidfd_send_signal(fd, sig)
+        finally:
+            os.close(fd)
+    except (FileNotFoundError, ProcessLookupError):
+        pass
+
+
+def stop_manual_tests(grace=30):
+    for pid, started in manual_processes().items():
+        LOG.info("Sending TERM to manual inference process %s", pid)
+        signal_process(pid, started, signal.SIGTERM)
+    deadline = time.monotonic() + grace
+    while manual_processes() and time.monotonic() < deadline:
+        time.sleep(1)
+    for pid, started in manual_processes().items():
+        LOG.warning("Sending KILL to remaining manual inference process %s", pid)
+        signal_process(pid, started, signal.SIGKILL)
+    wait_for("manual inference processes to exit", lambda: not manual_processes(), timeout=10)
+
+
+def file_is_active(path, proc=Path("/proc")):
+    info = path.stat()
+    identity = (info.st_dev, info.st_ino)
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            for fd in (entry / "fd").iterdir():
+                try:
+                    opened = fd.stat()
+                    if (opened.st_dev, opened.st_ino) == identity:
+                        return True
+                except OSError as error:
+                    # Other mounts can leave stale descriptors in this process's table.
+                    if error.errno not in {errno.ENOENT, errno.ESRCH, errno.ESTALE}:
+                        raise
+            for line in (entry / "maps").read_text().splitlines():
+                fields = line.split(maxsplit=5)
+                major, minor = (int(v, 16) for v in fields[3].split(":"))
+                if (os.makedev(major, minor), int(fields[4])) == identity:
+                    return True
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+    return False
+
+
+def clean_hugepages(directory=Path("/dev/hugepages")):
+    paths = set()
+    busy = []
+    for pattern in ("libpos*", "rinzler-*", "slice-*-of-*"):
+        paths.update(directory.glob(pattern))
+    for path in sorted(paths):
+        if not path.is_file() or path.is_symlink():
+            continue
+        if file_is_active(path):
+            LOG.warning("Preserving active hugepage file %s", path)
+            busy.append(path)
+            continue
+        with path.open("r+b") as stream:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                LOG.warning("Preserving locked hugepage file %s", path)
+                busy.append(path)
+                continue
+            path.unlink()
+        LOG.info("Removed inactive hugepage file %s", path)
+    return busy
+
+
+def wait_for(label, predicate, timeout=180):
+    deadline = time.monotonic() + timeout
+    last_error = "condition not met"
+    while True:
+        try:
+            if predicate():
+                return
+        except (OSError, ValueError, RuntimeError) as error:
+            last_error = str(error)
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Timed out waiting for {label}: {last_error}")
+        time.sleep(1)
+
+
+def stop_services():
+    listed = run("systemctl", "list-units", "--all", "--plain", "--no-legend", "rinzler@*.service")
+    engines = [line.split()[0] for line in listed.splitlines() if line.strip()]
+    units = ["platformd.service", "caddy.service", *engines]
+    run("systemctl", "stop", "--no-block", *units)
+
+    def stopped():
+        states = run("systemctl", "show", "--property=ActiveState", "--value", *units).split()
+        return len(states) == len(units) and all(state in {"inactive", "failed"} for state in states)
+
+    try:
+        wait_for("managed services to stop", stopped, timeout=30)
+    except TimeoutError:
+        LOG.warning("Managed shutdown exceeded grace period; killing remaining service processes")
+        for unit in units:
+            state = run("systemctl", "show", "--property=ActiveState", "--value", unit).strip()
+            if state not in {"inactive", "failed"}:
+                run("systemctl", "kill", "--signal=SIGKILL", "--kill-whom=all", unit)
+        wait_for("managed services to stop after KILL", stopped, timeout=10)
+
+
+def api(url):
+    with urlopen(url, timeout=10) as response:
+        decoded = json.loads(response.read().strip() or b"null")
+        if isinstance(decoded, dict):
+            if decoded.get("has_errors"):
+                raise RuntimeError(f"API rejected GET {url}")
+            return decoded.get("results", decoded)
+        return decoded
+
+
+def prepare(platformd_url):
+    check_lease(LEASE)
+    BASELINE.read_bytes()
+    stop_services()
+    stop_manual_tests()
+    check_lease(LEASE)
+    restore_baseline(BASELINE, LIVE, BACKUPS)
+    if clean_hugepages():
+        raise RuntimeError("Hugepage files remain in use after test shutdown; refusing to restart services")
+    # Stopped template instances can unload; expand the pattern against loaded units.
+    run("systemctl", "reset-failed", "platformd.service", "caddy.service", "rinzler@*.service")
+    run("systemctl", "start", "--no-block", "caddy.service", "platformd.service")
+    wait_for(
+        "Caddy and platformd",
+        lambda: run(
+            "systemctl", "show", "--property=ActiveState", "--value", "caddy.service", "platformd.service"
+        ).split() == ["active", "active"],
+    )
+    platformd = platformd_url.rstrip("/")
+    wait_for("platformd API", lambda: isinstance(api(platformd + "/api/inference/status"), dict))
+    LOG.info("Ready for system CI: baseline restored, Caddy active, platformd API reachable")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--platformd-url", default="http://localhost:8080")
+    parser.add_argument(
+        "--check", action="store_true", help="Check local configuration files without stopping anything"
+    )
+    args = parser.parse_args()
+    logging.Formatter.converter = time.gmtime
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s UTC %(levelname)s %(message)s")
+    if args.check:
+        BASELINE.read_bytes()
+        if not LIVE.is_file():
+            raise ValueError("Live configuration file is missing")
+        LOG.info("Baseline readable and live configuration present; no service or process changes made")
+        return 0
+    if os.geteuid() != 0:
+        raise PermissionError("Preparation must run as root")
+    with LOCK.open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            LOG.info("Another preparation is running; skipping duplicate invocation")
+            return 0
+        try:
+            prepare(args.platformd_url)
+        except NightlyActiveError as error:
+            LOG.info("%s", error)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

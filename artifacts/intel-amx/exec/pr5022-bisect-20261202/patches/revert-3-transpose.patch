@@ -1,0 +1,62 @@
+--- a/src/tron/kernels/amx_attn.cpp
++++ b/src/tron/kernels/amx_attn.cpp
+@@ -11,7 +11,6 @@
+ #include <sys/syscall.h>
+ 
+ #include "tron/kernels/amx_attn_iface.hpp"
+-#include "tron/kernels/amx_attn_transpose.hpp"
+ #include "tron/tensor/kv_cache_fwd.hpp"
+ #include "tron/tensor/v_vnni.hpp"
+ #include "tron/tensor/view.hpp"
+@@ -52,6 +51,9 @@
+ constexpr int P_TILE_4 = 4;
+ constexpr int V_EVEN_SLICE_TILE_5 = 5;
+ constexpr int V_ODD_SLICE_TILE_6 = 6;
++// One stored tile's worth of fp32 scores (16 rows x 16 values).
++static_assert(sizeof(float) == 4, "AMX/AVX fp32 kernels assume 32-bit float");
++constexpr size_t TILE_FP32S = TILE_ROWS_16 * TILE_ROW_BYTES_64 / sizeof(float);
+ // TDPBF16PS consumes the head dim in 32-dim steps (16 bf16 pairs per step).
+ constexpr size_t DIM_STEP_32 = 32;
+ // weights_times_v_128x4 produces the 128 output dims in two 64-dim halves; each
+@@ -177,7 +179,40 @@
+   _tile_stored(ACCUMULATOR_TILE_2, s_transposed + 2 * TILE_FP32S, TILE_ROW_BYTES_64);
+   _tile_stored(ACCUMULATOR_TILE_3, s_transposed + 3 * TILE_FP32S, TILE_ROW_BYTES_64);
+ 
+-  transpose_scores<group_heads>(s_transposed, s, s_stride_floats);
++  // BISECT BUILD of PR 5022, never merged: the transpose loop of the commit before PR 5022 (4 rows).
++  // Transpose s_transposed(64x16) -> s rows 0..3 only (width-4
++  // specialization: only the k-loop stage-2 paths for output rows 0-3 are
++  // emitted).
++  for (int r = 0; r < 4; r++) {
++    const float* src = s_transposed + r * TILE_FP32S;
++    __m512 u[4][4];
++    // row_group: which 4-row group of the 16x16 tile this pass interleaves
++    // (rows 4*row_group .. 4*row_group+3).
++    for (int row_group = 0; row_group < 4; row_group++) {
++      __m512 r0 = _mm512_loadu_ps(src + (4 * row_group + 0) * 16);
++      __m512 r1 = _mm512_loadu_ps(src + (4 * row_group + 1) * 16);
++      __m512 r2 = _mm512_loadu_ps(src + (4 * row_group + 2) * 16);
++      __m512 r3 = _mm512_loadu_ps(src + (4 * row_group + 3) * 16);
++      __m512 t0 = _mm512_unpacklo_ps(r0, r1);
++      __m512 t1 = _mm512_unpackhi_ps(r0, r1);
++      __m512 t2 = _mm512_unpacklo_ps(r2, r3);
++      __m512 t3 = _mm512_unpackhi_ps(r2, r3);
++      u[row_group][0] = _mm512_castpd_ps(
++          _mm512_unpacklo_pd(_mm512_castps_pd(t0), _mm512_castps_pd(t2)));
++      u[row_group][1] = _mm512_castpd_ps(
++          _mm512_unpackhi_pd(_mm512_castps_pd(t0), _mm512_castps_pd(t2)));
++      u[row_group][2] = _mm512_castpd_ps(
++          _mm512_unpacklo_pd(_mm512_castps_pd(t1), _mm512_castps_pd(t3)));
++      u[row_group][3] = _mm512_castpd_ps(
++          _mm512_unpackhi_pd(_mm512_castps_pd(t1), _mm512_castps_pd(t3)));
++    }
++    for (int k = 0; k < 4; k++) {
++      __m512 p = _mm512_shuffle_f32x4(u[0][k], u[1][k], 0x88);
++      __m512 q2 = _mm512_shuffle_f32x4(u[2][k], u[3][k], 0x88);
++      _mm512_storeu_ps(
++          s + k * s_stride_floats + r * 16, _mm512_shuffle_f32x4(p, q2, 0x88));
++    }
++  }
+ }
+ 
+ template <size_t group_heads>

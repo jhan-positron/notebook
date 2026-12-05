@@ -1,0 +1,72 @@
+diff --git a/h/tron/models/self_attention.hpp b/h/tron/models/self_attention.hpp
+index 15dde043cf..85e8971672 100644
+--- a/h/tron/models/self_attention.hpp
++++ b/h/tron/models/self_attention.hpp
+@@ -1,20 +1,21 @@
+ #pragma once
+ 
+ #include <algorithm>
+ // #include <atomic>
+ #include <bitset>
+ #include <cmath>
++#include <cstdint>
+ #include <deque>
+ #include <limits>
+ #include <memory>  // IWYU pragma: keep
+ #include <optional>
+ #include <span>
+ #include <string>
+ #include <type_traits>
+ #include <utility>
+ #include <vector>
+ 
+ #include "common/assert.hpp"
+ #include "common/numerics/fp16.hpp"
+ #include "common/util.hpp"
+ #include "libpos.hpp"
+@@ -1940,28 +1941,45 @@ struct self_attention {
+                                                     : range_hint->sw_required(job_ix);
+           }
+           if (!query_visible) {
+             // Skip to next range or end of page (-1 for ++i).
+             i = page.offset_for(range_hint->tok_hi) - 1;
+             continue;
+           }
+           if ((int)q_position - (int)(k_position + i) >= sliding_window_size) {
+             // The k token is outside the sliding window
+             continue;
+           }
+           relevant_k_tokens++;
+           if (!keys.valid()) keys = page.template k<geometry.kv>(slot, kv_head);
+           const auto k = keys[i];
++          // Software prefetch: ask the CPU for the cache lines of the K row
++          // prefetch_rows_ahead rows after this one, which the loop reads a
++          // few iterations later. On the AMD EPYC 9654, without the request,
++          // the time of this loop depends on where s_pages starts inside its
++          // 4 KiB memory page. The request removes most of that dependence.
++          // The address is computed as an integer, because pointer arithmetic
++          // must not leave the K array: for the last rows of a page the
++          // address lies past the K rows of the kv_block, on the first lines
++          // of its V plane. The V portion below reads those lines next. A
++          // prefetch instruction changes no program state and cannot fault.
++          constexpr size_t prefetch_rows_ahead = 8;
++          constexpr size_t row_bytes = operation_head_size * sizeof(*k.data);
++          const auto k_address = reinterpret_cast<std::uintptr_t>(k.data);
++          const auto ahead = k_address + prefetch_rows_ahead * row_bytes;
++          for (size_t line = 0; line < row_bytes; line += cache_line_size) {
++            __builtin_prefetch(reinterpret_cast<const void*>(ahead + line));
++          }
+           for (size_t offset = 0; offset < operation_kv_mul; ++offset) {
+             s_pages[offset][i] = dot_q[offset](k);
+           }
+         }
+       }
+       if (relevant_k_tokens == 0)
+         // Skip the V portion if there's nothing for it to do.  It
+         // would NaN anyway.
+         return {range_hint, 0, attn_stats::visit_path::empty};
+       for (size_t offset = 0; offset < operation_kv_mul; ++offset) {
+         size_t head = kv_head * operation_kv_mul + offset;
+         tensor<page::page_size>& s_page = s_pages[offset];
+         scratchpad_ref<geometry> head_sp = sp[head];
+         // The lanes in these tensors correspond to tokens in this page

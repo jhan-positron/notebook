@@ -1,0 +1,274 @@
+diff --git a/h/tron/kernels/amx_attn_iface.hpp b/h/tron/kernels/amx_attn_iface.hpp
+index f91faa0634..4ca0016b0f 100644
+--- a/h/tron/kernels/amx_attn_iface.hpp
++++ b/h/tron/kernels/amx_attn_iface.hpp
+@@ -111,7 +111,11 @@
+ // rows (s[group_heads][s_stride_floats]).
+ 
+ #include <cstddef>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
+ #include <type_traits>
++#include <unistd.h>
+ 
+ #include "common/numerics/bf16.hpp"
+ #include "tron/tensor/kv_cache_fwd.hpp"
+@@ -137,6 +141,74 @@ inline constexpr size_t GROUP_HEADS_16 = 16;
+ static_assert(GROUP_HEADS_16 == TILE_ROWS_16,
+     "16 heads fill one tile's 16 rows (PV) and 16 columns (QK) exactly");
+ 
++// BUILD YA: EXPERIMENT, NEVER MERGED.
++// Each of the five work arrays of the AMX attention path can start at any
++// offset inside a 4096-byte memory page. The offsets are read once at process
++// start from the environment: multiples of 64 from 0 to 4032, default 2048.
++// One binary serves every offset, and no stack frame and no thread-local
++// block depends on an offset: each array lives in a buffer that is larger
++// than the array, and only the pointer into the buffer changes.
++//   TRON_PROBE_AMX_Q_OFFSET  the packed query group (attn_accum::amx_qpack in
++//                            self_attention.hpp, heap, 4096 bytes). The packs
++//                            of a minibatch lie side by side, as without the
++//                            switch: pack i starts 4096 bytes after pack i - 1.
++//   TRON_PROBE_AMX_T_OFFSET  s_transposed, the scores as the tiles store them
++//                            (qk_rowmajor_128x4, stack, 4096 bytes)
++//   TRON_PROBE_AMX_S_OFFSET  s_pages of apply_dense_amx_page, the scores that
++//                            the softmax step rewrites (stack, 4096 bytes for
++//                            16 heads)
++//   TRON_PROBE_AMX_P_OFFSET  P, the weights as bf16 (weights_times_v_128x4,
++//                            thread-local, 2048 bytes)
++//   TRON_PROBE_AMX_O_OFFSET  amx_o, the output of the PV kernel
++//                            (apply_dense_amx_page, stack, 8192 bytes)
++// The first use of each array in a thread writes its address to stderr, so
++// that a run shows where the array stood.
++namespace amx_probe {
++inline constexpr size_t memory_page_bytes = 4096;
++inline constexpr size_t offset_step_bytes = 64;
++inline constexpr size_t default_offset_bytes = 2048;
++
++inline size_t read_offset(const char* name) noexcept {
++  const char* text = std::getenv(name);
++  if (text == nullptr) return default_offset_bytes;
++  char* end = nullptr;
++  const unsigned long value = std::strtoul(text, &end, 10);
++  if (end == text || *end != '\0' || value % offset_step_bytes != 0 ||
++      value >= memory_page_bytes) {
++    std::fprintf(stderr,
++        "amx_probe: %s='%s' must be a multiple of 64 from 0 to 4032\n", name, text);
++    std::abort();
++  }
++  return value;
++}
++
++struct offsets_t {
++  size_t q_pack;
++  size_t s_transposed;
++  size_t s_pages;
++  size_t p_weights;
++  size_t o;
++};
++inline const offsets_t offsets = [] {
++  const offsets_t read{read_offset("TRON_PROBE_AMX_Q_OFFSET"),
++      read_offset("TRON_PROBE_AMX_T_OFFSET"), read_offset("TRON_PROBE_AMX_S_OFFSET"),
++      read_offset("TRON_PROBE_AMX_P_OFFSET"), read_offset("TRON_PROBE_AMX_O_OFFSET")};
++  std::fprintf(stderr,
++      "amx_probe: q_pack offset %zu, s_transposed offset %zu, s_pages offset %zu, "
++      "p_weights offset %zu, o offset %zu\n",
++      read.q_pack, read.s_transposed, read.s_pages, read.p_weights, read.o);
++  return read;
++}();
++
++// One line per array and thread: the address at the first use, and its offset
++// inside the memory page. The callers guard the call with a thread-local flag.
++inline void report_address(const char* name, const void* address) noexcept {
++  std::fprintf(stderr, "amx_probe: tid %ld first use of %s at %p, offset %zu\n",
++      static_cast<long>(gettid()), name, address,
++      static_cast<size_t>(reinterpret_cast<uintptr_t>(address) % memory_page_bytes));
++}
++}  // namespace amx_probe
++
+ // One page's K plane (row-major, one bf16 row per token) and V plane (VNNI
+ // pair-interleaved), read-only, as the kernels take them.
+ using const_k_row_major_plane_view = const_native_k_view<PAGE_TOKENS_64, HEAD_SIZE_128>;
+diff --git a/h/tron/models/self_attention.hpp b/h/tron/models/self_attention.hpp
+index 4495d22533..b55ac71775 100644
+--- a/h/tron/models/self_attention.hpp
++++ b/h/tron/models/self_attention.hpp
+@@ -776,12 +776,27 @@ struct self_attention {
+ 
+ #ifdef TRON_AMX_DISPATCH
+     // One packed query group for the AMX attention path (the output of
+-    // pack_q_group_128x4): 4096 bytes. alignas(64) meets the packer's 64-byte
+-    // alignment contract; std::vector routes over-aligned elements through
+-    // the aligned operator new.
+-    struct alignas(64) amx_qpack_slot {
+-      bf16 v[amx_attn_h128g4::Q_PACK_ELEMS_2048];
++    // pack_q_group_128x4): 4096 bytes. std::vector routes over-aligned
++    // elements through the aligned operator new.
++    // BUILD YA: the packs lie side by side, as in the probe build. A slot is
++    // one memory page, aligned to a memory page. The pack of token i starts
++    // amx_probe::offsets.q_pack bytes into slot i (a multiple of 64, which
++    // meets the packer's 64-byte alignment contract) and ends in slot i + 1.
++    // So the vector holds one slot more than the minibatch has tokens. The
++    // slot has no constructor, so a new slot of the vector is zero-filled as
++    // before.
++    struct alignas(amx_attn_h128g4::amx_probe::memory_page_bytes) amx_qpack_slot {
++      std::byte bytes[amx_attn_h128g4::Q_PACK_ELEMS_2048 * sizeof(bf16)];
++      // The pack of the token at position batch_job_ix. packs holds at least
++      // batch_job_ix + 2 slots.
++      static bf16* pack_at(std::vector<amx_qpack_slot>& packs, size_t batch_job_ix) noexcept {
++        return reinterpret_cast<bf16*>(reinterpret_cast<std::byte*>(packs.data()) +
++                                       batch_job_ix * amx_attn_h128g4::amx_probe::memory_page_bytes +
++                                       amx_attn_h128g4::amx_probe::offsets.q_pack);
++      }
+     };
++    static_assert(sizeof(amx_qpack_slot) == amx_attn_h128g4::amx_probe::memory_page_bytes,
++        "one slot is one memory page, so pack i starts one memory page after pack i - 1");
+ #endif
+ 
+     // The actual backing memory for worker scratchpads for software attention.
+@@ -2159,8 +2174,9 @@ struct self_attention {
+       if (amx_on) {
+         TRON_ASSERT_LE(items.size(), max_minibatch_size);
+         // Zero-filled new slots satisfy the packer's padding contract
+-        // (amx_attn_iface.hpp).
+-        amx_qpack.resize(items.size());
++        // (amx_attn_iface.hpp). BUILD YA: one slot more than tokens, because
++        // the last pack ends in the slot after its own.
++        amx_qpack.resize(items.size() + 1);
+         amx_attn_h128g4::begin_region();
+       }
+       // Release the tile configuration on every exit from this function,
+@@ -2239,7 +2255,8 @@ struct self_attention {
+           if constexpr (amx_eligible) {
+             if (amx_on) {
+               amx_qp = packed_amx_query<geometry>(
+-                  amx_qpack[batch_job_ix].v, amx_packed, batch_job_ix, kv_head, q);
++                  amx_qpack_slot::pack_at(amx_qpack, batch_job_ix), amx_packed, batch_job_ix,
++                  kv_head, q);
+             }
+           }
+ #endif
+@@ -2403,8 +2420,17 @@ struct self_attention {
+       // uninitialized: the QK kernel below writes every element before any read.
+       // The rows are separate 1-D tensors, because the tag is well-defined for a
+       // 1-D tensor only. See Note [Uninitialized Weight Tensors].
+-      auto s_pages =
+-          make_array_of<tensor<page::page_size>, operation_kv_mul>(uninitialized);
++      // BUILD YA: s_pages starts amx_probe::offsets.s_pages bytes after a
++      // memory page boundary, in a buffer of one memory page plus the array.
++      // The placement new starts its lifetime in every visit; the type has a
++      // trivial destructor, so no call ends it.
++      using amx_s_pages_t = std::array<tensor<page::page_size>, operation_kv_mul>;
++      static_assert(std::is_trivially_destructible_v<amx_s_pages_t>);
++      attn_probe::page_buffer<sizeof(amx_s_pages_t)> amx_s_buffer;
++      amx_s_pages_t& s_pages =
++          *new (amx_s_buffer.bytes + amx_attn_h128g4::amx_probe::offsets.s_pages)
++              amx_s_pages_t(
++                  make_array_of<tensor<page::page_size>, operation_kv_mul>(uninitialized));
+       // Both kernels take &s_pages[0][0] with row stride page_size.
+       static_assert(
+           sizeof(s_pages) == operation_kv_mul * page::page_size * sizeof(float),
+@@ -2436,7 +2462,21 @@ struct self_attention {
+       // PV for the kv_mul heads in one tile call, reading the page's packed V
+       // plane in place (v_packed). See Note [Tile stores write 16 rows]: only
+       // rows 0..kv_mul-1 of amx_o carry the result.
+-      alignas(64) float amx_o[amx_attn_h128g4::TILE_ROWS_16 * operation_head_size];
++      // BUILD YA: amx_o starts amx_probe::offsets.o bytes after a memory page
++      // boundary, in a buffer of one memory page plus the array.
++      constexpr size_t amx_o_floats = amx_attn_h128g4::TILE_ROWS_16 * operation_head_size;
++      attn_probe::page_buffer<amx_o_floats * sizeof(float)> amx_o_buffer;
++      float* const amx_o =
++          new (amx_o_buffer.bytes + amx_attn_h128g4::amx_probe::offsets.o) float[amx_o_floats];
++      // BUILD YA: the addresses of the three arrays of this function, once
++      // per thread.
++      static thread_local bool amx_probe_reported = false;
++      if (!amx_probe_reported) [[unlikely]] {
++        amx_probe_reported = true;
++        amx_attn_h128g4::amx_probe::report_address("q_pack", q_packed);
++        amx_attn_h128g4::amx_probe::report_address("s_pages", &s_pages[0][0]);
++        amx_attn_h128g4::amx_probe::report_address("o", amx_o);
++      }
+       amx_attn_h128g4::weights_times_v_128x4<operation_kv_mul>(
+           pg.template v_packed<geometry.kv>(slot, kv_head), &s_pages[0][0],
+           page::page_size, amx_o);
+diff --git a/src/tron/kernels/amx_attn.cpp b/src/tron/kernels/amx_attn.cpp
+index cecb2d6384..787c4cac1f 100644
+--- a/src/tron/kernels/amx_attn.cpp
++++ b/src/tron/kernels/amx_attn.cpp
+@@ -2,10 +2,12 @@
+ // (in amx_attn_iface.hpp). The ONLY translation unit compiled with
+ // -mamx-tile/-mamx-bf16.
+ 
++#include <cstddef>
+ #include <cstdint>
+ #include <cstdlib>
+ #include <cstring>
+ #include <immintrin.h>
++#include <new>
+ #include <unistd.h>
+ 
+ #include <sys/syscall.h>
+@@ -77,6 +79,14 @@ struct tile_config {
+   uint8_t rows[16];
+ };
+ 
++// BUILD YA: a buffer of one memory page plus the array, aligned to a memory
++// page. The array starts at a set offset inside it (amx_probe in
++// amx_attn_iface.hpp).
++template <size_t size>
++struct alignas(amx_probe::memory_page_bytes) probe_page_buffer {
++  std::byte bytes[amx_probe::memory_page_bytes + size];
++};
++
+ bool detect_and_request() noexcept {
+   // Runtime kill switch for same-binary A/B tests and emergency disable.
+   // Exactly "1" disables, the same rule as TRON_NO_RTM.
+@@ -151,7 +161,18 @@ void qk_rowmajor_128x4(const_k_row_major_plane_view k_page,
+   // consecutive 128-dim rows behind it, which is what the view type promises.
+   const bf16* const k_rows = k_page.data;
+   // The tiles produce the scores transposed: s_transposed[token][query].
+-  alignas(64) float s_transposed[PAGE_TOKENS_64 * TILE_ROWS_16];
++  // BUILD YA: s_transposed starts amx_probe::offsets.s_transposed bytes after
++  // a memory page boundary. The buffer is not filled: the four tile stores
++  // below write every element before the transpose reads it.
++  constexpr size_t s_transposed_floats = PAGE_TOKENS_64 * TILE_ROWS_16;
++  probe_page_buffer<s_transposed_floats * sizeof(float)> t_buffer;
++  float* const s_transposed =
++      new (t_buffer.bytes + amx_probe::offsets.s_transposed) float[s_transposed_floats];
++  static thread_local bool t_reported = false;
++  if (!t_reported) [[unlikely]] {
++    t_reported = true;
++    amx_probe::report_address("s_transposed", s_transposed);
++  }
+   _tile_zero(ACCUMULATOR_TILE_0);
+   _tile_zero(ACCUMULATOR_TILE_1);
+   _tile_zero(ACCUMULATOR_TILE_2);
+@@ -195,7 +216,27 @@ void weights_times_v_128x4(const_v_vnni_plane_view v_page,
+   // A function template's thread_local exists once per instantiation, so a
+   // 4-head call never sees a 16-head call's rows. Note [Tile stores write 16
+   // rows] relies on that for its zero-row claim.
+-  alignas(64) thread_local uint16_t P[TILE_ROWS_16][PAGE_TOKENS_64] = {};
++  // BUILD YA: P starts amx_probe::offsets.p_weights bytes after a memory page
++  // boundary inside a thread-local buffer of three memory pages. The buffer
++  // is aligned to 64 bytes, so the first page boundary lies at most 4032
++  // bytes into it, and 4032 + 4032 + 2048 bytes fit. The offset is fixed for
++  // the process, so P is the same memory in every call of a thread, and the
++  // rows that a 4-head call never writes stay zero as before.
++  constexpr size_t p_bytes = TILE_ROWS_16 * PAGE_TOKENS_64 * sizeof(uint16_t);
++  constexpr size_t p_buffer_bytes = 3 * amx_probe::memory_page_bytes;
++  static_assert(2 * (amx_probe::memory_page_bytes - amx_probe::offset_step_bytes) + p_bytes <=
++                p_buffer_bytes);
++  alignas(64) thread_local std::byte p_buffer[p_buffer_bytes] = {};
++  const uintptr_t p_page =
++      (reinterpret_cast<uintptr_t>(p_buffer) + amx_probe::memory_page_bytes - 1) &
++      ~uintptr_t{amx_probe::memory_page_bytes - 1};
++  uint16_t (*const P)[PAGE_TOKENS_64] = reinterpret_cast<uint16_t (*)[PAGE_TOKENS_64]>(
++      p_page + amx_probe::offsets.p_weights);
++  static thread_local bool p_reported = false;
++  if (!p_reported) [[unlikely]] {
++    p_reported = true;
++    amx_probe::report_address("p_weights", P);
++  }
+   for (size_t q = 0; q < group_heads; q++) {
+     for (size_t c = 0; c < PAGE_TOKENS_64; c += 32) {
+       __m512 lo = _mm512_loadu_ps(exp_rows + q * row_stride_floats + c);

@@ -1,0 +1,58 @@
+diff --git a/h/tron/models/self_attention.hpp b/h/tron/models/self_attention.hpp
+index c1428d0498..ee8e4875d7 100644
+--- a/h/tron/models/self_attention.hpp
++++ b/h/tron/models/self_attention.hpp
+@@ -96,6 +96,34 @@ inline const offsets_t offsets = [] {
+ constexpr bool places_dot_q(size_t kv_mul) noexcept {
+   return kv_mul > 4;
+ }
++
++// BUILD P: EXPERIMENT, NEVER MERGED.
++// The dot-product loop can ask for a K row (the stored key vector of one
++// token) with prefetch instructions before the loop reads it. The number of
++// tokens between the request and the read comes from TRON_PROBE_K_PREFETCH,
++// read once at process start: 0 to 16, default 0, and 0 switches the request
++// off. One binary serves every setting.
++inline constexpr size_t max_k_prefetch_rows = 16;
++inline constexpr size_t cache_line_bytes = 64;
++
++inline size_t read_k_prefetch_rows() noexcept {
++  const char* text = std::getenv("TRON_PROBE_K_PREFETCH");
++  if (text == nullptr) return 0;
++  char* end = nullptr;
++  const unsigned long value = std::strtoul(text, &end, 10);
++  if (end == text || *end != '\0' || value > max_k_prefetch_rows) {
++    std::fprintf(stderr,
++        "attn_probe: TRON_PROBE_K_PREFETCH='%s' must be a number from 0 to 16\n", text);
++    std::abort();
++  }
++  return value;
++}
++
++inline const size_t k_prefetch_rows = [] {
++  const size_t rows = read_k_prefetch_rows();
++  std::fprintf(stderr, "attn_probe: K prefetch %zu rows ahead\n", rows);
++  return rows;
++}();
+ }  // namespace attn_probe
+ 
+ constexpr bool hardware_attention_scale_representable(float scale) noexcept {
+@@ -2018,6 +2046,18 @@ struct self_attention {
+           relevant_k_tokens++;
+           if (!keys.valid()) keys = page.template k<geometry.kv>(slot, kv_head);
+           const auto k = keys[i];
++          // BUILD P: ask for every cache line of the K row that the loop reads
++          // k_prefetch_rows tokens later. A request past the last K row of the
++          // page reads no memory and cannot fault.
++          if (attn_probe::k_prefetch_rows != 0) {
++            const size_t row_bytes = operation_head_size * sizeof(k.data[0]);
++            const char* ahead = reinterpret_cast<const char*>(&k.data[0]) +
++                                attn_probe::k_prefetch_rows * row_bytes;
++            for (size_t line = 0; line < row_bytes;
++                 line += attn_probe::cache_line_bytes) {
++              __builtin_prefetch(ahead + line);
++            }
++          }
+           for (size_t offset = 0; offset < operation_kv_mul; ++offset) {
+             s_pages[offset][i] = dot_q[offset](k);
+           }

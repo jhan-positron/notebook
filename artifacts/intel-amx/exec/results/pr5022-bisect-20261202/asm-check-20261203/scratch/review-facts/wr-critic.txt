@@ -1,0 +1,355 @@
+### answer_q1
+Direct answer. group_heads_ok is not kept as a function, and it is not inlined either. The compiler computes it while it compiles. No build holds a call, a symbol or an instruction of it. So your expectation is right: the product build has no function call. The test line also removed no call, because the commit before the PR has no group_heads_ok at all.
+
+Words. A build = one compiled rinzler (the tron server). Build C = the commit before PR 5022. Build S = build C plus the one-line gate of the page (line 154). Build D = PR 5022. Attention function = the compiled function apply_page_range for the shape of Muse Glimmer. AMX = the tile-matrix instructions of the Intel CPU. Decode perf = generated tokens per second per user. A number in brackets after a percent is the 97.5 % confidence interval.
+
+1. No function call exists (measured).
+- Source: every use of group_heads_ok, shape_ok and eligible in product code stands where C++ demands a value at compile time. The places are a constexpr variable, a static_assert, an if constexpr condition and requires clauses. This holds at both commits. The argument (query heads per KV head) is a template constant.
+- Symbols: none of the 11 builds of the record has a symbol of the three functions. The full symbol table has about 139,000 entries per build, local ones included.
+- Build D: a text search for group_heads_ok gives 8 hits. None is the function. All 8 are names of other things that carry the requires clause in their name: 6 kernel functions and 2 thread-local buffers P.
+- Attention function, 3 copies in each of the 11 builds: 0 calls of a gate function and 0 indirect calls.
+
+2. The one-line form equals the PR form in the machine code (measured, new build).
+- Build j = build C plus the gate in the code form of the PR: the constant GROUP_HEADS_16, the function group_heads_ok, and its call in shape_ok.
+- Build j and build S are equal byte for byte: 155,342,768 bytes each, and the same sha256 (891c56b0df0f...).
+- So every run result of build S holds for the PR form. The pair C to S compares a gate that refuses 16 heads with a gate that accepts 16 heads. It does not compare a call with an inline expression.
+
+3. What the gate line changes in the build (measured, build C against build S).
+- The condition is now true for Muse Glimmer. So the compiler adds the AMX page code (apply_dense_amx_page, always inlined) to the attention function.
+- Instructions: 1,771 to 2,328 (2,316 in build D). Calls of AMX functions: 0 to 6.
+- Stack frame (the stack memory of one call): 9,408 to 13,824 bytes, which is +4,416 bytes. One instruction at the entry reserves the whole frame on every call, also when the AMX page code does not run.
+- The score array of the normal path (s_pages) moves inside the frame from byte 576 to byte 1,472.
+- By symbol names and sizes nothing else changes: between two builds that differ by the gate line alone, 3 function symbols change size and 3 small functions are new. No thread-local symbol changes.
+
+4. How this reaches decode perf on the AMD CPU (runs on andoria-07, the AMD test machine).
+- The two frame changes move the start of the score array by 576 bytes inside its memory page (4,096 bytes). Sampler runs (runs that store the stack pointer) measured it: byte 1,984 to byte 2,560 without the second buffer, and byte 4,032 to byte 512 with it. Byte 512 is the slow place.
+- Gate line alone (build S, array at byte 2,560): -0.20 % against build C (-0.46 to +0.05). No loss.
+- The same build S, moved to byte 512 by a C library setting, with no rebuild: -2.95 % (-3.39 to -2.52). Against build D: +0.19 %.
+- Build C, no code change, moved to byte 512: -3.40 % (-3.90 to -2.90).
+- Build D, moved back to byte 1,984: -0.05 % (-0.18 to +0.08).
+- PR 5022 without the gate line (array at byte 4,032): +1.08 % against build D (+0.93 to +1.23).
+- So your doubt is right for the gate line alone: it costs nothing that the test can show. It counts only together with the second buffer, because the two shifts together put the score array at byte 512.
+
+5. One sentence of the record and of the page is too strong: "the branch never runs on the AMD CPU".
+- The AMX page code never runs there. All 340 attention statistics files of the search say amx_available false. The 36 files of the sampler runs count 0 AMX visits.
+- But the gate line also adds code that runs on every CPU. Per call of the attention function: 1 call of available() (the CPU check), a zero fill of 128 bytes, 1 byte store, and 1 byte compare at the exit. Per query token and page: 1 byte compare and 1 pointer test. The compiled loop per key token has 208 instructions in build S against 204 in build C.
+- The pairs of point 4 give no sign that this code costs decode perf. They bound it. They do not measure it as zero.
+
+Scope. These checks cover our builds (2 models, with a symbol table). The nightly builds (all models) have no symbol table. There the check is weaker: no gate name in any section, and the same build options.
+
+### answer_q2
+Direct answer. Yes, the file is part of the 5 blocks, and yes, it was reverted. h/tron/kernels/amx_attn_transpose.hpp is block 3 ("transpose in a header"). All 67 code lines of the file lie in block 3 and in no other block. Build h is PR 5022 with block 3 taken out (patch patches/revert-3-transpose.patch). A build is one compiled rinzler (the tron server). Build h ran in 8 counted passes (501 to 508) on andoria-07, the AMD test machine.
+
+What the patch does.
+- It removes the include of the header and the one call of transpose_scores in src/tron/kernels/amx_attn.cpp.
+- It puts back the old transpose loop (33 lines, 28 code lines) and the constant TILE_FP32S, exactly as the commit before the PR had them.
+- It does not delete the header file. No product file includes it any more. The debug data of build h names neither the file nor its two functions. So the header is not compiled into build h.
+
+Result (decode perf = generated tokens per second per user, the 97.5 % confidence interval in brackets).
+- Build h keeps the loss. Against the reference (the build of the commit before the PR): -2.96 % in the passes 501 to 504 (-3.20 to -2.73), and -3.01 % over 8 passes (-3.18 to -2.84).
+- Against the PR build (first copy): -0.30 % over 8 passes (-0.39 to -0.20), verdict "stable".
+- Passes 505 to 508, against the four copies of the PR build: -0.30 %, -0.19 %, +0.03 %, -0.49 %. Build h is faster than no copy with the whole interval above 0.
+- Passes 501 to 504: build h is faster than the second copy (+0.58 %, +0.22 to +0.93) and slower than the first copy (-0.29 %). So it is never faster than every copy.
+- The record has two reading rules, one written before any revert run and one written before the passes 505 to 508. Both conclude that block 3 carries no part of the loss.
+
+Why block 3 cannot carry the loss in this test.
+- Block 3 changes neither the attention function of Muse Glimmer (the compiled function apply_page_range for that shape) nor the stack data. The function has 2,316 instructions in both builds. 2,205 are equal byte for byte, and 111 differ only in an address field.
+- The thread-local block has 16,497 bytes, the stack frame has 13,824 bytes, and the score array starts at byte 512 of its memory page in both builds.
+- The code of block 3 lives only inside the two compiled copies of the AMX kernel qk_rowmajor_128x4 (AMX = the tile-matrix instructions of the Intel CPU). They never run on the AMD CPU: every run record says amx_available false.
+
+Limits.
+- Block 3 was taken out alone only. Build h ran as one copy.
+- Block 3 was never added to the commit before the PR. As the PR wrote it, it does not compile there: the header needs group_heads_ok of block 1, and its call needs the template parameter of block 2. This was checked with g++ 11.4, not with the clang 19 of the builds. The record holds no sentence with the reason why block 3 was left out of that direction.
+- The -0.30 % is not a clean measure of block 3. Build h comes from the build machine sw-dev-01, and the PR build from delphi-3b35. Without block 3 the 16-head kernel is 216 bytes larger, so 29,178 functions behind it lie 16 bytes off modulo 64. Whether this costs decode perf is not tested. Copies of one build differ by up to 0.9 % at this stack place.
+- On a CPU with AMX build h would be wrong for Muse Glimmer: its 16-head kernel stores 4 of the 16 score rows.
+
+### answer_q3
+Direct answer. "Second P" is a note of the page. It is not code of that line. It means the second copy of the thread-local buffer P (2,048 bytes): the copy that belongs to the 16-head version of the function weights_times_v_128x4. You read the line correctly: it declares no new function. The note stood on a line that shows no P, and it did not say what the line does.
+
+Where P is, and what the lines 251 to 254 do.
+- P is declared once, at line 198 of src/tron/kernels/amx_attn.cpp, inside the function. It is a thread_local array of 16 x 64 values of 2 bytes, so 2,048 bytes. PR 5022 did not change that line.
+- PR 5022 made the function a template with the head count as its parameter (lines 183 to 185).
+- The lines 251 to 254 are two explicit instantiation definitions. An explicit instantiation is a C++ statement that starts with the word template and has no angle brackets after that word. It makes the compiler emit the compiled code of the template for one argument in this source file: line 251 for 4 heads, line 253 for 16 heads.
+- C++ gives every compiled version of a function template its own copy of a static or thread_local variable inside it. So two compiled functions hold two buffers P. The comment of the PR at the lines 195 to 197 says the same.
+- The statements are needed. The body of the template is in amx_attn.cpp only, the one source file that is compiled with the AMX options. So no other source file can compile the function.
+
+Measured in the builds (a build = one compiled rinzler, the tron server).
+- Build of the commit before the PR: 1 function (706 bytes) and 1 buffer P. Thread-local block (the per-thread variables of a build): 14,449 bytes.
+- Build of PR 5022: 2 functions (680 and 1,269 bytes) and 2 symbols P of 2,048 bytes each, at the offsets 5,696 and 7,744 bytes of the block. Thread-local block: 16,497 bytes. The difference is exactly 2,048 bytes.
+- The complete lists of thread-local symbols of the two builds differ in the P symbols only. So the 2,048 bytes are the second P and nothing else.
+- The statement at the lines 253 to 254 creates the second P without any caller. The build of the PR without the gate line holds no reference to the 16-head function: no call, no jump, no stored address. It still holds both P and 16,497 bytes.
+- The PR with one shared buffer for both functions: 2 functions, 1 buffer, 14,449 bytes.
+- The test build with a plain second buffer on the commit before the PR: 1 function, 2 buffers, 16,497 bytes.
+
+Why 2,048 bytes matter. The C library puts the thread-local block at the top of every thread stack. A larger block moves all stack data of the thread. For the attention function of Muse Glimmer (the compiled function apply_page_range for that shape) the score array then starts at byte 4,032 of its memory page (4,096 bytes) in place of byte 1,984. Both places are measured. The second buffer alone gave -1.21 % decode perf (generated tokens per second per user) over 8 passes, with the 97.5 % confidence interval -1.45 to -0.97.
+
+Not built: PR 5022 without the lines 253 to 254. Hypothesis: it would not link, because the attention function of Muse Glimmer calls the 16-head function and no source file would compile it.
+
+### open_points
+[0] Q1, link (a) 'no function call': shown for our builds (2 models). Weaker for the nightly builds (all models), which have no symbol table and no debug data. There the evidence is: 0 gate names in the dynamic symbol table (876 entries), no gate name bytes in any section, the same build options (RelWithDebInfo, TRON_AMX_DISPATCH ON), and the C++ rule. Check: build 1a7e0b637e and 67a380d9c0 with all models and a symbol table by the nightly recipe, then repeat the symbol check and the call check.
+[1] Q1, link (a): no whole build was disassembled (rule of the task). 'No call anywhere in a build' rests on four facts: no symbol of the three functions, compile-time-only uses in the source, 0 gate calls in all 33 listed copies of the attention function, and build j equal to build S with its debug data. Optional check on the build machine: llvm-dwarfdump --name=group_heads_ok --name=shape_ok on build D (expected: no entry).
+[2] Q1, link (b) 'one-line form equals the PR form in the machine code': shown. Build j equals build S byte for byte (sha256 891c56b0df0f..., checked by the first agent, by its verifier and by me). Two small limits remain. The patch of build j puts group_heads_ok a few lines lower than the PR and leaves the PR comments out, which changes no code. The compiler cache was on, and its counters were not read; step times of 280.8 s and 106.9 s and 14 of 14 recompiled objects show real compiles. Optional check: one more build of j with CCACHE_DISABLE=1 and a sha256 compare.
+[3] Q1, link (c) 'what the gate line changes in the build': shown (instructions 1,771 to 2,328, 6 AMX calls, frame 9,408 to 13,824 bytes, score array from frame byte 576 to 1,472). One detail is open: the +4,096 bytes of the shared slot and the 320 bytes of four new objects are measured, but the owner of every other frame slot was not read. So 'no other slot changed its size' is not shown. Check: llvm-dwarfdump of the variable locations of the attention function in builds C and D on the build machine (this machine has no llvm tools).
+[4] Q1, link (d), missing link 1: build S at byte 2,560 (passes 201 to 204) and the same build at byte 512 (arm K, passes 301 to 304) never ran in the same passes. Each was compared with the reference in its own 4 passes. The stored analysis files hold no pair S to K. Check: 4 passes with the arms C, S, K and V in one queue. Expected from the stored pairs: S to K about -2.7 % (est.).
+[5] Q1, link (d), missing link 2: the cost of the code that the gate line adds on every CPU (guard, 128-byte zero fill, loop per key token with 208 or 207 instructions against 204) is bounded, not measured as zero. C to S: -0.20 % (-0.46 to +0.05) at byte 2,560. C to Z: -0.24 % (-0.67 to +0.19) and C to W: -0.05 % (-0.18 to +0.08) at byte 1,984. All three intervals contain 0, and copies of one build differ by up to 0.9 %. Check: several copies of build C and of build S with the score array of both at byte 1,984 (C library setting of build S est. 4,544 by the rule of the record, to confirm by a sampler run), 8 passes.
+[6] Q1, link (d), missing link 3: the search moves whole stack frames. That the score array is the datum that costs the time comes from the probe builds of 2026-11-29 on andoria-11, another AMD machine, not from this search. Check: the probe build on andoria-07 with s_pages alone at byte 512.
+[7] Q1, link (d), missing link 4: why byte 512 is slow on the AMD CPU and not on the Intel CPU is not answered by this record (it is another front). So the chain ends at 'this place is slow', not at a cause inside the CPU. Per jhan's rule of 2026-12-02 every report must say this: the proved difference between the two systems is not covered.
+[8] Q1: one difference is not attributed. At byte 512 the gate-line build is 0.47 % faster than the build with no code change (pair V to K, interval +0.22 to +0.72). The two arms differ in the frame layout, in the place of the query-vector copies dot_q (byte 512 against byte 1,088) and in instructions. Check: a probe build that moves dot_q alone.
+[9] Q1: no stored CPU flag line shows that the AMD CPU of andoria-07 lacks AMX. Stored and read by me: amx_available false in all 340 attention statistics files of the search, and 0 AMX visits in the 36 files of the sampler runs. The 304 files of the counted passes hold no visit counts (statistics off). Check: grep -c amx_tile /proc/cpuinfo on andoria-07 at the next run there.
+[10] Q1, likely next question of jhan: would the frame stay at 9,408 bytes if the AMX page code were not inlined? apply_dense_amx_page carries the always_inline attribute, so its arrays lie in the frame of the attention function. Hypothesis, not tested: without the inlining the arrays lie in a frame of their own. Check: a test build with noinline on that function, read with frame-read.py, then 4 passes. This is a fix question and belongs to the fix reports.
+[11] Q2: the pair D to h (-0.30 % over 8 passes, interval -0.39 to -0.20) is not attributed. Three candidates are not separated: the level of the one copy of build h, the other build machine (all code 26,560 bytes higher), and the 16-byte shift of 29,178 functions behind the 16-head QK kernel. Two facts speak against the last two: functions with 98.5 % of the cycles keep their place modulo 64 (by a profile of another build on another AMD machine), and the pair Q to T (builds of the two machines at one stack place) gave +0.17 % (-0.04 to +0.39). Check: a sw-dev-01 build of the unpatched PR beside build h, several copies of each, in the same passes.
+[12] Q2: block 3 was never added to the commit before the PR. As the PR wrote it, it does not compile there (checked with g++ 11.4 only, this machine has no clang). The record holds no sentence with the reason why it was left out: Insufficient data, the author's statement or the plan text of 2026-12-02 21:48 UTC would resolve it. Hypothesis: a test form (header without its requires clause, called for 4 heads) gives the QK kernel of build C again, because the 4-head kernel of build D already has the same 1,487 bytes. Check: build that form and compare with kernel-pair.py.
+[13] Q2: no build takes block 3 out together with another block (for example the blocks 3, 4 and 5 together). Check: one build with the patches revert-3, revert-4 and revert-5 together, several copies, beside the PR build.
+[14] Q2: the effect of block 3 where its code runs (a CPU with AMX) is not measured in this search. Build h cannot serve for that, because its 16-head kernel stores 4 of the 16 score rows. Check: a revert form that still serves 16 rows, run on an Intel AMX machine.
+[15] Q3: no tron build without the explicit instantiation for 16 heads exists. Hypothesis: PR 5022 without the lines 253 to 254 does not link, and the PR without the gate line and without these lines links with one P and a thread-local block of 14,449 bytes. Check: these two builds, read with tls_read.py.
+[16] Q3: in the nightly builds (all models) the thread-local block grows by 2,112 bytes (17,809 to 19,921 bytes, page section B), not by 2,048. The second P explains 2,048 bytes. The other 64 bytes are not attributed. The nightly range holds PR 5022 and other commits. A reader who compares the page note with a nightly build sees this difference. Check: the thread-local symbol lists of all-model builds of 1a7e0b637e and 67a380d9c0 with a symbol table.
+[17] Q3: the stack places are measured modulo 4,096 bytes. There a shift of 2,048 bytes up and a shift of 2,048 bytes down look the same. The direction (down) comes from the rule of the record, not from a measurement. Check: absolute stack addresses of a worker thread against the top of its stack mapping in the sampler data of builds C and T.
+[18] Q3, likely next question of jhan: can the PR avoid the second P? Build b shares one buffer and gives back 95 % of the loss on the AMD machine (+2.63 % against the PR build). By a read of the code a 4-head call could then see the rows of a 16-head call on a CPU with AMX, and the PR comment at the lines 195 to 197 says the two copies are intended. No run tested build b on an AMX machine. This is a fix question and belongs to the fix reports.
+[19] Page version: the live artifact is the version of 2026-12-03 07:48 UTC (version id 1796284126-3a05, 2,716 lines by the count of the connector). I compared 7 live lines (163 to 166 and 449 to 451) with the local generator output, and they are equal. The whole document (407 KB) was not compared. Check: read all parts of the live page and diff them against muse-glimmer/pr5022-bisect/pr5022-bisect.html.
+[20] State left behind by the four checks, for a decision of jhan. (1) The build tree s on sw-dev-01 now holds the state of build j (commit 1a7e0b637e plus gate-line-pr-form.patch), no longer the two patches of build U. (2) The tron repository holds one unreferenced blob (300eff4041, the PR-form header), written by 'git apply --cached' with a scratch index; I confirmed that the blob exists and that the work tree shows no change. The task rule said to change nothing there. (3) The folder q3-second-p/toy holds 221 KB of object files that a safety check did not let the agent delete. (4) The record README.md has no row for build j and was not edited (rule of the task). (5) The comment of the new patch gate-line-pr-form.patch does not carry the warning 'for the AMD CPU only' that gate-line.patch has.
+[21] Tool limits of all checks: this machine has no llvm tools, and binutils 2.38 cannot read the DWARF 5 line data of clang 19 (the verifiers used their own Python readers). The C++ sentences come from the working draft at eel.is, not from the C++23 text that tron compiles with. The compile checks used g++ 11.4, not clang 19.1.7.
+
+### contradictions
+[0] Result against the record, the main one. README lines 878 to 880 say: 'Neither change acts through instructions that run. ... The gate line adds a branch that never runs on the AMD CPU.' The listings of builds S and D contradict the first sentence for the gate line. With the gate true, the attention function runs extra code on every CPU: per call 1 call of available(), a zero fill of 128 bytes (2 stores of 64 bytes), 1 byte store and 1 byte compare at the exit, and per query token and page 1 byte compare and 1 pointer test. The compiled loop per key token has 208 instructions in build S against 204 in build C. The conclusion of the record (the stack place decides) does not rest on that sentence: it rests on the fixed-place runs (C to V -3.40 %, C to K -2.95 %, C to W -0.05 %).
+[1] Result against the page, same point. Figure 2 caption, the word list entry AMX, section K (line of Change 1) and the code comment say 'the branch never runs' or 'the AMX code never runs' on the AMD CPU. True for the AMX page code and the kernels (0 AMX visits, amx_available false in all 340 statistics files). Not true for the guard and the zero fill, which the gate line also adds.
+[2] Result against the page: the notes 'eligible() calls shape_ok()' at the code lines 175 and 1881 of section K, and the K1 title '... and eligible, which calls it'. No call exists in any build. The compiler evaluates the three functions.
+[3] Result against the page: section K, 'This is a reading of the source, not a measurement' and 'Which local variable takes which part of the 4,416 bytes was not read.' Both are out of date. The guard is now read in the listing, the AMX visits are counted (0), and the frame growth is split: +4,096 bytes from the slot that the AMX output array shares with the score array, and 320 bytes from four new objects.
+[4] Between the q1-gate-asm agent and its verifier: the agent gave 12,480 bytes for the stack objects of the AMX page code and a hypothesis of '128 bytes of saved values or padding'. The verifier found the object that the agent missed: the bitset amx_packed (128 bytes, declared in apply_page_range). Correct sum: 12,608 bytes. The 128 bytes are the bitset.
+[5] Between the q1-gate-asm agent and two other results: the agent wrote that no stored AMX visit counter exists. Its verifier found the counters, and the q2-block3 agent read amx_available false in the same kind of file.
+[6] Verifier of q1-gate-asm against the files, a matter of wording: '0 AMX visits in 3,774 files' is true, but 820 of these files hold no visit counts at all (0 AVX visits too, statistics off). In the block search folder I counted 340 statistics files: all say amx_available false, 36 have the statistics on (sampler runs, 0 AMX visits), and 304 (counted passes) hold no visit counts. Use: 'amx_available false in every run record, 0 AMX visits in the sampler runs'.
+[7] Between the q1-gate-asm agent and the source: 'case (c) holds for group_heads_ok in all 11 builds'. The source of the builds C, S, T and U has no group_heads_ok at all. The statement holds for shape_ok and eligible in all builds, and for group_heads_ok in the 7 builds made from the PR commit and in build j.
+[8] Between the q1-gate-asm agent and the page: four of its page text items quote the page version of 04:18 UTC or the README, not the page that jhan read. The live page is the version of 07:48 UTC (I read the stamp from the live artifact). 'Where the gate takes effect', 'the gate line (1 code line)', 'instructions that run' and 'in, test form' are not on the live page.
+[9] Between the q1-gate-build agent and the page: the agent wrote that the page shows line 154 'as the gate line'. The page heads that panel 'Test build with the gate line alone · patches/gate-line.patch on the commit before the PR', and it shows the PR line 160 above it. What the page lacks is the statement that both forms give the same build and that neither leaves a call.
+[10] Between the q1-gate-build agent and its verifier: 'libversion.so is not part of the rinzler build' is wrong, rinzler loads it at run time (NEEDED entry). It differs between the staged folders of S and j by the build date only, has the same size and no thread-local data. And 'all 47 sections' is a count of section headers: 46 sections plus the empty header.
+[11] Counts that differ between the results and are no error: symbol table 138,079 to 138,086 entries (nm) against 139,020 to 139,027 (own ELF reader), dynamic symbols 875 against 876, matched function symbols 78,323 against 78,295. The difference is how each tool counts section, file and empty entries.
+[12] Between the q2-block3 agent and its verifier: the restored transpose loop has 33 lines with 28 code lines, not 34 and 29 (the agent counted the closing brace of the function). The file code/blocks.json also says 28.
+[13] Between the q2-block3 agent and the stored pairs: 'build h is faster than none of the four copies of the PR build' holds for the passes 505 to 508 only. In the passes 501 to 504 build h was faster than the second copy (pair E to h +0.58 %, interval +0.22 to +0.93). The conclusion (never faster than every copy) holds.
+[14] Between the q2-block3 agent and the record: 'not in the record: build h comes from another build machine'. The README (lines 432 to 433 and 465) and page section B say where each build was built. Not in the record: that the pair D to h therefore mixes block 3 with the build machine, and that build h has a 16-byte code shift.
+[15] Result against the record and the page: README lines 983 to 984 and page section G (second look, 'Third, the attention function of build h is equal to the one of the PR build ... and build h still gives -0.30 %') use the pair D to h as a sign that copies of one build differ. Builds D and h are not copies of one build: other build machine, 16-head QK kernel 216 bytes larger, 29,178 functions 16 bytes off modulo 64.
+[16] Result against the page: page sections C, G and K call build g 'block 1 taken out'. The patch revert-1-gate-line.patch changes the return line of shape_ok only. The constant GROUP_HEADS_16 and the function group_heads_ok stay in the source, because the requires clauses and the instantiations of block 2 use them. Build j shows that these lines leave no code in a build, so the result is not touched.
+[17] Inside the record and the page: 'the gate line' names three things. README lines 7 and 864 and the page figures say '1 code line'. README line 124 and page section C say block 1 has 7 added code lines and 1 removed. The test patch has 1 code line. All three give the same build (build j equals build S).
+[18] Inside the page: the labels 'second buffer · 2 code lines' count the lines of the test patch. Page section C says itself that in the PR 'the second buffer is not a changed line'. In the PR the second P comes from the template head (lines 183 to 184) and the explicit instantiation for 16 heads (lines 253 to 254).
+[19] Between the q3-second-p agent and the C++ grammar: 'the lines 251 to 254 are not declarations'. The grammar lists an explicit instantiation under the declarations. Correct: they declare no new function, they are explicit instantiation definitions. jhan's word 'declaration' is right for the grammar.
+[20] Result against the page, Q3: the note 'second P: thread-local block 14,449 → 16,497 bytes' stands at code line 253, which shows no P. The numbers are right for our builds. The generator takes the second number from the test build T, which equals the PR build (16,497 bytes). For the nightly builds the page table gives +2,112 bytes (17,809 to 19,921), not +2,048.
+[21] Result against the page: section M and section G say 'by a read of the code' build h would not compute correct results on a CPU with AMX. The listing of build h now shows it: its 16-head QK kernel stores 16 rows of 64 bytes for the score rows 0 to 3 only, with no loop. No run tested it.
+[22] Result against the page: section G says 'The new header stays in the tree, unused'. True, and incomplete: the debug data shows that the header is not compiled into build h (0 line table rows), while build D has 147 rows of it in the two QK kernels.
+[23] Self-reported error in an evidence file: q1-gate-build/compare/gate-symbols-j.txt says that its plain text search covers .debug_str. It does not, because that section is compressed. The correct search is compare/debug-names-j.txt.
+
+### page_changes
+[0] {
+ "where": "Part 1, Figure 2, panel 'Change 2, the second thread-local buffer', note at code line 253",
+ "problem": "Cause of jhan's question 3. The line shows no P. The note names a buffer and gives a size, and does not say what the line does.",
+ "current_text": "second P: thread-local block 14,449 → 16,497 bytes",
+ "new_text": "compiles it for 16 heads, with its own P: +2,048 bytes"
+}
+[1] {
+ "where": "Part 1, Figure 2, same panel, note at code line 251",
+ "problem": "Same misreading: the line looks like a declaration of P.",
+ "current_text": "P for 4 heads",
+ "new_text": "compiles the function for 4 heads, with its own P"
+}
+[2] {
+ "where": "Part 1, Figure 2, same panel, note at code line 198 (also section K, K7, line 198)",
+ "problem": "The note gives the size only. The reader does not see that this one line gives two buffers.",
+ "current_text": "buffer P: 16 × 64 × 2 bytes = 2,048 bytes",
+ "new_text": "buffer P: 2,048 bytes, one per compiled function"
+}
+[3] {
+ "where": "Part 1, Figure 2, panel 'Change 1, the gate line', note at code line 160 (also section K, K1, line 160: 'the gate line')",
+ "problem": "Cause of jhan's question 1. The line reads as a function call at run time.",
+ "current_text": "the gate line: stack frame 9,408 → 13,824 bytes",
+ "new_text": "compile-time test, no call: frame 9,408 → 13,824 bytes"
+}
+[4] {
+ "where": "Part 1, Figure 2, panel 'Change 1', code line 150 (function head of group_heads_ok), new note. Also section K, K1, line 150",
+ "problem": "No note says that the helper leaves no code in a build.",
+ "current_text": "(no note at line 150; line 151 has '4 or 16 query heads per KV head')",
+ "new_text": "compile-time helper: leaves no code in the build"
+}
+[5] {
+ "where": "Part 1, Figure 2, panel 'Test build with the gate line alone', code line 154, new note",
+ "problem": "The one-line form stands next to the PR form with no note. This invites the reading 'the test removed a function call'.",
+ "current_text": "(no note)",
+ "new_text": "same build as the PR form, byte for byte (build j)"
+}
+[6] {
+ "where": "Part 1, Figure 2, caption, the sentences on the gate line",
+ "problem": "'Accepts' and 'the branch never runs' hide three facts: the test is evaluated by the compiler, both forms give one build, and a guard does run on the AMD CPU.",
+ "current_text": "Gate line: since PR 5022 shape_ok accepts the shape of Muse Glimmer. So the compiler puts the AMX branch into its attention function. On the AMD CPU the branch never runs.",
+ "new_text": "Gate line: shape_ok is a test that the compiler runs. It is not code of the build: no build holds a call or an instruction of shape_ok or group_heads_ok. Since PR 5022 the test is true for the shape of Muse Glimmer. So the compiler adds the AMX page code to the attention function of Muse Glimmer: 1,771 → 2,316 instructions, 6 calls of AMX functions, stack frame 9,408 → 13,824 bytes. The function reserves the whole frame at every call. On the AMD CPU the AMX page code never runs (0 AMX visits in the sampler runs). The test in front of it runs. The test build writes the same condition in one line, because the commit before the PR has no group_heads_ok. Both forms give the same build, byte for byte (build j)."
+}
+[7] {
+ "where": "Part 1, Figure 2, caption, the sentence on the second buffer",
+ "problem": "It does not say which lines are the instantiations, where P is declared, or what 'second P' means.",
+ "current_text": "Second buffer: the function is now a template with two instantiations, so its buffer P exists twice.",
+ "new_text": "Second buffer: the buffer P is declared once, at line 198, inside the function. PR 5022 did not change that line. The lines 251 to 254 are explicit instantiations: each one makes the compiler compile the function for one head count. Each compiled function has its own P. “Second P” is the P of the 16-head function. It makes the thread-local block of the build 2,048 bytes larger (14,449 → 16,497 bytes)."
+}
+[8] {
+ "where": "Part 1, under Figure 2 or in the text of Finding 1: one new paragraph",
+ "problem": "The page says that the gate line alone shows no loss and that it is one of the two causes. It does not say how the two fit. This is the core of jhan's doubt.",
+ "current_text": "Added alone, the gate line shows no loss (Finding 1).",
+ "new_text": "How the gate line reaches decode perf. The larger frame moves the score array by 576 bytes inside its memory page. Alone, that is byte 1,984 → 2,560, and both places are fast (−0.20 %). With the second buffer it is byte 4,032 → 512, the slow place. The same test build, moved to byte 512 by the C library setting alone, loses 2.95 %. So the gate line counts only together with the second buffer."
+}
+[9] {
+ "where": "Words used here, entry 'Gate line'",
+ "problem": "The entry is right, but the reader can still take the line for code that runs. It also uses 'gate line' for the PR form and for the one-line test form without saying that both give one build.",
+ "current_text": "Gate line: the line of shape_ok in amx_attn_iface.hpp. It decides at compile time which model shapes get the AMX branch compiled into their attention function.",
+ "new_text": "Gate line: the condition inside shape_ok in amx_attn_iface.hpp. The compiler evaluates it. It is not code of the build: no build holds a symbol, a call or an instruction of shape_ok or of its helper group_heads_ok. It decides which model shapes get the AMX branch compiled into their attention function. Block 1 of the PR writes the condition with a new helper function (7 code lines added, 1 removed). The test build writes it in 1 code line. Both give the same build, byte for byte."
+}
+[10] {
+ "where": "Words used here, entry 'Second thread-local buffer'",
+ "problem": "'So the buffer exists twice' skips the step that jhan asked for.",
+ "current_text": "Second thread-local buffer: the buffer P (2,048 bytes) of the AMX code. PR 5022 made its function a template, so the buffer exists twice.",
+ "new_text": "Second thread-local buffer, or second P: the buffer P (2,048 bytes) is declared once, inside the AMX function weights_times_v_128x4. PR 5022 made that function a template and compiles it twice, for 4 and for 16 heads. Each compiled function has its own P. The second P is the P of the 16-head function. In the PR it is not a changed line."
+}
+[11] {
+ "where": "Words used here, entry 'Template', and one new entry 'Explicit instantiation' after it",
+ "problem": "The page uses 'explicit instantiations' (section C) and never defines the term. The code lines 251 to 254 look like declarations.",
+ "current_text": "Template: a C++ function pattern. The compiler makes one compiled function (an instantiation) for each parameter value, here one for 4 and one for 16 query heads.",
+ "new_text": "Template: a C++ function pattern with a parameter, here the number of query heads. The compiler makes one compiled function (an instantiation) for each value that the code asks for. Each compiled function has its own copy of a thread-local variable that is declared inside it. Explicit instantiation: a C++ statement such as template void f<16>(...); with no angle brackets after the word template. It declares no new function. It makes the compiler emit the compiled code of the template f for the argument 16 in this source file. PR 5022 needs these statements (amx_attn.cpp, lines 245 to 254), because the body of the kernels is in that one source file only."
+}
+[12] {
+ "where": "Words used here, entry 'AMX', and one new entry 'AMX branch'",
+ "problem": "'The AMX code never runs there' is too wide. 'AMX branch' is used on the whole page and is not defined.",
+ "current_text": "AMX: the tile-matrix instructions of the Intel CPU. The AMD CPU does not have them, so the AMX code of the PR never runs there.",
+ "new_text": "AMX: the tile-matrix instructions of the Intel CPU. The AMD CPU does not have them. So the AMX page code and the AMX kernels never run there: every run record says amx_available false, and the sampler runs count 0 AMX visits. AMX branch: the AMX page code (apply_dense_amx_page) with the test in front of it. The page code never runs on the AMD CPU. The test runs on every CPU: one call of available() and a zero fill of 128 bytes per call of the attention function, and one byte compare plus one pointer test per query token and page."
+}
+[13] {
+ "where": "Figure 1 row labels and Figure 4 box labels (also the 'Code change' column of the table in section B)",
+ "problem": "'1 code line' and '2 code lines' are the sizes of the test patches. The reader takes them for the sizes of the changes in the PR.",
+ "current_text": "+ gate line · 1 code line / + second buffer · 2 code lines / Gate line of the PR (1 code line) / Second thread-local buffer (2 code lines)",
+ "new_text": "+ gate line · test form, 1 code line / + second buffer · test form, 2 code lines / Gate accepts 16 heads (test form: 1 code line) / Second thread-local buffer (test form: 2 code lines). Add to the caption: In the PR the gate line is block 1 (7 code lines added, 1 removed), and the second buffer is not a changed line: it comes from the template head and the explicit instantiation for 16 heads."
+}
+[14] {
+ "where": "Part 1, Figure 1 legend 'Blocks of PR 5022', and Finding 2 text",
+ "problem": "Cause of jhan's question 2. Part 1 never names the file of block 3. A reader who comes from the PR diff cannot find amx_attn_transpose.hpp before part 2, section C.",
+ "current_text": "3 transpose in a header ... Without block 3, 4 or 5, one at a time, the loss stays: −2.96 %, −3.59 % and −3.01 % against the reference.",
+ "new_text": "3 transpose in a header (new file amx_attn_transpose.hpp) ... Without block 3, 4 or 5, one at a time, the loss stays: −2.96 %, −3.59 % and −3.01 % against the reference. Block 3 is the new file h/tron/kernels/amx_attn_transpose.hpp with its include and its call in amx_attn.cpp. The build without block 3 is build h."
+}
+[15] {
+ "where": "Part 2, section C, table 'The 12 files of the PR, and the changed lines of the 5 product files': one new column",
+ "problem": "The table does not say which block holds a file and which build takes it out.",
+ "current_text": "File of the PR | Lines added | Lines removed | Kind",
+ "new_text": "New column 'Block, and the build that takes it out': amx_attn_iface.hpp → blocks 1 and 2 (gate line: build g; second buffer of block 2: build b). amx_attn_transpose.hpp → block 3 (build h). amx_attn.cpp → blocks 2 and 3 (builds b and h). self_attention.hpp → blocks 2, 4 and 5 (builds f and m for the blocks 4 and 5). src/tron/CMakeLists.txt → comments only, no block."
+}
+[16] {
+ "where": "Part 2, section C, block table, heading row of block 1 and the row of line 160",
+ "problem": "'Asks' reads as a call at run time. The row does not say that the three parts of block 1 leave no code in a build.",
+ "current_text": "shape_ok asks group_heads_ok in place of == GROUP_HEADS_4 (the gate line itself)",
+ "new_text": "the compile-time test shape_ok uses group_heads_ok in place of == GROUP_HEADS_4 (the gate line itself). The compiler evaluates both forms. Neither leaves a call or an instruction in a build. Add to the heading row of block 1: The effect of block 1 is the code that the true condition switches on, not code of its own lines."
+}
+[17] {
+ "where": "Part 2, section C, block table, row 'amx_attn.cpp | 245–254', and the paragraph 'The second buffer is not a changed line'",
+ "problem": "The row is right and does not say which statement creates the second P.",
+ "current_text": "the three kernels are compiled for 4 and for 16 heads (6 explicit instantiations)",
+ "new_text": "the three kernels are compiled for 4 and for 16 heads (6 explicit instantiations). The statement at the lines 253 to 254 creates the 16-head PV kernel and with it the second buffer P. It does so without any caller: build g holds no reference to that function, and it holds both P."
+}
+[18] {
+ "where": "Part 2, section C, block table, heading row of block 3",
+ "problem": "The row does not name the revert build or what the revert leaves in place.",
+ "current_text": "Block 3: transpose in a header. The transpose of the scores moves from the kernel source file to a new header and serves 4 or 16 rows. 69 code lines added, 30 removed.",
+ "new_text": "Block 3: transpose in a header. The transpose of the scores moves from the kernel source file to the new header amx_attn_transpose.hpp and serves 4 or 16 rows. 69 code lines added, 30 removed. Taken out in build h (patch K11). The patch removes the include and the call, and puts the old loop back. The header file stays on disk and is not compiled into build h."
+}
+[19] {
+ "where": "Part 2, section C, footnote a of the table 'Which blocks each build holds', and the words 'taken out' for build g",
+ "problem": "The footnote does not say that the test form and the PR form give one build. And 'block 1 taken out' for build g is not exact: the patch changes the return line only.",
+ "current_text": "a Block 1 as one changed line, without the constant GROUP_HEADS_16 and the function group_heads_ok of the PR.",
+ "new_text": "a Block 1 as one changed line, without the constant GROUP_HEADS_16 and the function group_heads_ok of the PR. Both forms are the same compile-time condition. Build j holds block 1 in the code form of the PR on the commit before the PR, and it equals build S byte for byte (sha256 891c56b0df0fb469...). Build g: the revert patch puts the old return line back. The constant and the function stay in the source, because block 2 uses them. They leave no code in a build."
+}
+[20] {
+ "where": "Part 2, section C, list under the table, item 'Sets that were added to the commit before the PR'",
+ "problem": "The page does not say that block 3 was tested in one direction only, or why it cannot be added alone.",
+ "current_text": "Sets that were added to the commit before the PR: block 1 alone (S), the second buffer of block 2 alone (T), and both together (U).",
+ "new_text": "Sets that were added to the commit before the PR: block 1 alone (S), the second buffer of block 2 alone (T), and both together (U). The blocks 3, 4 and 5 were not added there. Block 3 as the PR wrote it does not compile on that commit: its header needs group_heads_ok of block 1, and its call needs the template parameter of block 2 (checked with g++ 11.4). It was tested in the other direction only (build h)."
+}
+[21] {
+ "where": "Part 2, section K, 'Change 1: the gate line', first paragraph",
+ "problem": "The paragraph compares the two forms and does not say that they compile to the same build, nor that no call exists.",
+ "current_text": "PR 5022 changes one line of shape_ok and adds the helper group_heads_ok. The test build changes the same line and names the two values in place (K2).",
+ "new_text": "PR 5022 changes one line of shape_ok and adds the helper group_heads_ok. The test build changes the same line and names the two values in place (K2), because the commit before the PR has no group_heads_ok. The compiler evaluates both forms while it compiles, and both are true for 4 and for 16 heads. Neither leaves a function, a call or an instruction in a build. Build j (the commit before the PR with the PR form) equals the test build byte for byte."
+}
+[22] {
+ "where": "Part 2, section K, K1 title and the note at code line 175. Also K5, note at code line 1881",
+ "problem": "'Calls' reads as a call at run time. No call exists in any build.",
+ "current_text": "... and eligible, which calls it / eligible() calls shape_ok()",
+ "new_text": "Title: '... and eligible, which uses it at compile time'. Note at line 175: 'compile-time use of shape_ok(): no call in the build'. Note at line 1881: 'evaluated by the compiler: no call in the build'."
+}
+[23] {
+ "where": "Part 2, section K, K2, note at code line 154",
+ "problem": "The note gives the size of the patch and not its relation to the PR form.",
+ "current_text": "1 code line",
+ "new_text": "1 code line, same build as the PR form (build j)"
+}
+[24] {
+ "where": "Part 2, section K, paragraph 'What the gate line switches on in the attention function'",
+ "problem": "Two sentences are out of date ('a reading of the source, not a measurement', 'was not read'). The paragraph does not name the code that runs on the AMD CPU.",
+ "current_text": "eligible() is true at compile time for a model shape that shape_ok accepts. Then the branch of K5 (lines 1881 to 1894) and the function of K6 are compiled into the attention function. The branch runs only when the packed query is not null. By the source that needs amx_on, and available() is false on a CPU without AMX (K3, K4). This is a reading of the source, not a measurement. The desk read measured the effect on the compiled build: the stack frame grows from 9,408 to 13,824 bytes, and the function from 1,771 to 2,328 instructions [Ref1]. Which local variable takes which part of the 4,416 bytes was not read.",
+ "new_text": "The compiler evaluates eligible(), shape_ok() and group_heads_ok() while it compiles. No build holds a symbol, a call or an instruction of them. For a shape that the gate accepts, the compiler adds the test of K5 (lines 1881 to 1894) and the AMX page code of K6 to the attention function. Measured in the builds: 1,771 → 2,328 instructions (2,316 in the PR build), 0 → 6 calls of AMX functions, stack frame 9,408 → 13,824 bytes. One instruction at the entry reserves the whole frame at every call. Where the 4,416 bytes come from: the new stack objects have 12,608 bytes (AMX score array 4,096, output array amx_o 8,192, three arrays of 64, the bitset amx_packed 128). The compiler gives the AMX arrays the frame bytes of the arrays of the normal path. amx_o lies at frame byte 1,472, where the normal score array lies. The AMX score array lies at frame byte 9,664, where the query-vector copies lie. So the shared slot grows by 4,096 bytes, and the four small objects add 320 bytes. The normal score array moves from frame byte 576 to 1,472. What runs on the AMD CPU: the AMX page code never runs (amx_available false in every run record, 0 AMX visits in the sampler runs). The test in front of it runs on every CPU. Per call: one call of available(), a zero fill of the 128-byte bitset, one byte store, one byte compare at the exit. Per query token and page: one byte compare and one pointer test. The compiled loop per key token has 208 instructions in the test build against 204 in the reference."
+}
+[25] {
+ "where": "Part 2, section K, K3, notes at the code lines 1540 and 1550; K4, note at line 1633; K5, note at line 1886; K6, notes at the lines 1757 and 1790",
+ "problem": "The notes say what is false on the AMD CPU and not what still runs there. The bitset line has no note. The array notes give no size in bytes and no frame place.",
+ "current_text": "1540: false on a CPU without AMX / 1550: (no note) / 1633: never true on the AMD CPU / 1886: the AMX branch / 1757: local array of the AMX branch / 1790: local array: 16 × 128 floats",
+ "new_text": "1540: available() runs once per call, false without AMX / 1550: gate true: 128-byte zero fill on every call, any CPU / 1633: tested per query token and page, false on the AMD CPU / 1886: the AMX page code, inlined, never runs on the AMD CPU / 1757: 4,096 bytes, at the frame bytes of dot_q / 1790: 8,192 bytes, at the frame bytes of the AVX score array"
+}
+[26] {
+ "where": "Part 2, section K, 'Change 2: the second thread-local buffer', first paragraph and K7 title",
+ "problem": "'Instantiates it' does not point to the lines, and the paragraph does not say that these lines alone create the second P.",
+ "current_text": "PR 5022 makes weights_times_v_128x4 a template and instantiates it for 4 and for 16 heads. A thread-local variable of a function template exists once per instantiation, as the comment of the PR says. So P exists twice, and the thread-local block of the build grows by 2,048 bytes.",
+ "new_text": "PR 5022 makes weights_times_v_128x4 a template (lines 183 to 185). The lines 251 to 254 are explicit instantiations: they make the compiler compile the function for 4 and for 16 heads. They declare no new function. A thread-local variable of a function template exists once per compiled function, as the comment of the PR says. So P (line 198, unchanged) exists twice, and the thread-local block of the build grows by 2,048 bytes (14,449 → 16,497). The PR build holds two symbols P at the block offsets 5,696 and 7,744. Build g shows that the lines 253 to 254 alone create the second P: it holds no reference to the 16-head function, and it holds both buffers. K7 title: '... with the buffer P and the explicit instantiations at the end of the file'."
+}
+[27] {
+ "where": "Part 2, section K, K7, notes at the code lines 251 and 253",
+ "problem": "Same misreading as in Figure 2.",
+ "current_text": "P for 4 heads / P for 16 heads: the second buffer",
+ "new_text": "compiles the function for 4 heads, with its own P / compiles it for 16 heads, with its own P: +2,048 bytes"
+}
+[28] {
+ "where": "Part 2, section K, K9 title, and section C and section B rows of build g",
+ "problem": "'Block 1 taken out' is wider than the patch, which changes the return line only.",
+ "current_text": "block 1 taken out: build g, and build n with the next patch",
+ "new_text": "the gate line of block 1 taken out: build g, and build n with the next patch. The constant GROUP_HEADS_16 and the function group_heads_ok stay, because block 2 uses them. They leave no code in a build."
+}
+[29] {
+ "where": "Part 2, section G, table of the revert builds, row of build h (same text in README line 444)",
+ "problem": "'Unused' does not say whether the header is compiled.",
+ "current_text": "block 3 taken out: the transpose loop of the commit before the PR stands in amx_attn.cpp again. The new header stays in the tree, unused",
+ "new_text": "block 3 taken out: the patch removes the include of amx_attn_transpose.hpp and the call of transpose_scores, and puts the transpose loop of the commit before the PR back into amx_attn.cpp. The header file stays on disk. No product file includes it, so build h does not compile it: the debug data of build h names neither the file nor its two functions, and the debug data of the PR build names both."
+}
+[30] {
+ "where": "Part 2, section G, desk read of the revert builds, sentence on block 3",
+ "problem": "True, and it hides where block 3 does change the build.",
+ "current_text": "Block 3 taken out changes no instruction of the attention function.",
+ "new_text": "Block 3 taken out changes no instruction of the attention function. Block 3 lives only in the two compiled copies of the AMX kernel qk_rowmajor_128x4, which never run on the AMD CPU. The copy for 4 heads has the same 1,487 bytes with and without block 3. The copy for 16 heads is 216 bytes larger without block 3 (1,487 against 1,271 bytes). So 29,178 functions behind it lie 16 bytes off modulo 64 against the PR build."
+}
+[31] {
+ "where": "Part 2, section G, second look, the third reason in the reading of build f",
+ "problem": "The sentence treats build h as a copy of the PR build outside the attention function. It is not.",
+ "current_text": "Third, the attention function of build h is equal to the one of the PR build in all 2,316 instructions, and build h still gives −0.30 % (−0.39 to −0.20) against the first copy over 8 passes.",
+ "new_text": "Third, the attention function of build h is equal to the one of the PR build in all 2,316 instructions, and build h still gives −0.30 % (−0.39 to −0.20) against the first copy over 8 passes. Build h is not a copy of the PR build: it comes from the other build machine, and its code behind the 16-head QK kernel lies 16 bytes off modulo 64. So this pair is weaker support than a pair of two copies. The runs do not separate the level of the copy, the build machine and the code shift."
+}
+[32] {
+ "where": "Part 2, section I, check 'Builds of two build machines'",
+ "problem": "The check names the three test builds only. A reader does not see that every pair of the PR build with a revert build also compares two build machines.",
+ "current_text": "The reference (C) and the PR build (D) come from the test machine delphi-3b35. The three test builds (S, T, U) come from the build machine sw-dev-01.",
+ "new_text": "The reference (C) and the PR build (D) with its copies (E, r, s) come from the test machine delphi-3b35. The three test builds (S, T, U) and the six revert builds come from the build machine sw-dev-01. So each pair of the PR build with a revert build compares builds of two machines. In each sw-dev-01 build of the PR commit all code lies 26,560 bytes higher. No sw-dev-01 build of the unpatched PR ran. The one measured pair of the two machines at one stack place (Q to T) gave +0.17 % (−0.04 to +0.39)."
+}
+[33] {
+ "where": "Part 2, section M, item 'The revert builds are builds for this test only'",
+ "problem": "For build h the statement is no longer only a read of the code.",
+ "current_text": "By a read of the code, the builds b and h would not compute correct results on a CPU with AMX (section G). No run tested that.",
+ "new_text": "The builds b and h would not compute correct results on a CPU with AMX (section G). For build h the compiled build shows it: its 16-head QK kernel stores the score rows 0 to 3 only. For build b it is a read of the code. No run tested either."
+}
+[34] {
+ "where": "Part 2, section B, under the table of the builds: one new sentence, and one new table row",
+ "problem": "The table shows +2,112 bytes for the nightly builds and +2,048 bytes for our builds with no comment. Build j is missing.",
+ "current_text": "x ... 17,809 ... / y ... 19,921 ... (no sentence on the difference); no row for build j",
+ "new_text": "Sentence: In the nightly builds (all models) the thread-local block grows by 2,112 bytes (17,809 → 19,921). The second P gives 2,048 of them. The other 64 bytes are not attributed. New row: j | Test build with the gate line in the code form of the PR | block 1 as the PR wrote it | not run | 14,449 | 13,824 | 2,328 | as S | as S | as S | none: the build equals build S byte for byte | swdbuild.j-1a7e0b63 891c56b0df0fb469"
+}
+[35] {
+ "where": "Record README.md (not the page, not edited by me): lines 878 to 880, line 126, lines 983 to 984, lines 384 to 385, and the tables of the builds",
+ "problem": "Line 878: 'Neither change acts through instructions that run' is contradicted by the listing for the gate line. Line 126: 'asks' reads as a run-time call. Lines 983 to 984: build h is used as if it were a copy of the PR build. Lines 384 to 385: 'in, test form' does not say that both forms give one build. Build j has no row.",
+ "current_text": "Neither change acts through instructions that run. The second buffer changes no instruction of the attention kernel (1,771 instructions, equal in the builds of the arms C and T). The gate line adds a branch that never runs on the AMD CPU.",
+ "new_text": "The second buffer changes no instruction of the attention kernel (1,771 instructions, equal in the builds of the arms C and T). The gate line changes instructions. It adds the AMX page code, which never runs on the AMD CPU. It adds a test in front of it that runs on every CPU (per call: one call of available(), a zero fill of 128 bytes, one byte store, one byte compare at the exit; per query token and page: one byte compare and one pointer test). And the compiled loop per key token has 208 against 204 instructions. The fixed-place runs separate the stack place from these instruction changes: the commit before the PR with no code change, moved to the slow place, loses 3.40 %. Line 126: 'the compile-time test shape_ok uses group_heads_ok'. Lines 983 to 984: add 'build h is not a copy of the PR build (other build machine, 16-byte code shift behind the QK kernel)'. Lines 384 to 385: add 'both forms give the same build (build j equals build S byte for byte)'. Add a row for build j (patches/gate-line-pr-form.patch, sha256 891c56b0df0fb469, not run, every result of arm S holds for it)."
+}
+
