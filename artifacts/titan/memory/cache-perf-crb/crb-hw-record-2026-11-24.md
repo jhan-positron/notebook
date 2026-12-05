@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 9b54dcc5-d417-461d-9dcc-1710acea784e
-  modified: 2026-11-26T01:05:16.650Z
+  modified: 2026-11-26T22:21:00.492Z
 ---
 
 User request of 2026-11-24: remove the boot-id check, measure the clock rate of all 120 cores in the whole-chip test and of the single core in single-core tests, measure core / mesh (CMN) / chip power, record whether the chip lowers its speed. The user's idea: the new read kernel may draw too much power, and the chip may then lower its speed or shut down.
@@ -53,6 +53,14 @@ Third update: first CRB session, 2026-11-26 00:57:52 to 01:00:43 UTC (handoff se
 - Mesh frequency: not in the telemetry of firmware 0.7.2 (the mesh component has a temperature value only). Mesh power: still no source.
 - The tools stay on CRB in `~/cache-perf/arm-telemetrix` and `~/cache-perf/arm-power-20261124`. After a reboot the device files are root-only again. The root step then needs the user's approval again for that task.
 - Still not checked on CRB: `hw.sh` and the rest of `hwwatch.py` (the sampler, the snapshots, `hw_check`), the calibration run, the effect of the record on a benchmark.
+
+Fourth update, 2026-11-26 about 22:20 UTC: the user had lost track of the session and asked for `status/status.html` (prompts and replies in order, with a mark on what the user already did or cleared).
+
+- The page: `crb/new-test-kernel/status/status.html`. It is built by `crb/tmp/agent-scratch/hw-record-2026-11-24/status-page/make_status.py` (it reads the session record by line number, converts the replies with pandoc, and holds the notes on each point; edit the notes there and rebuild).
+- My reading, not confirmed by the user: `status/` in the user's prompts is the `status/` folder of the session's working directory. The user made `new-test-kernel/status/` 61 s before the task prompt of 2026-11-24, and another project keeps its note in `asimov/status/`. I had put the handoff into `ai-proj/arm-crb/status/`. The page asks the user where the note belongs. Do not move it without the user's word.
+- Five things wait for the user's word (section 1 of the page): the place of the changelog, review and commit of the code changes (no review on record), the next CRB session (log growth of atx, first checks of the record), checks of power values (not built), the folder of the handoff note.
+- Found outside this session: the user's other session (working directory `ai-proj/arm-crb`) wrote `arm-crb/manual-run.sh` and ran the whole-chip test on CRB on 2026-11-26 from 01:09:58 to 01:31:20 UTC, 9 min 15 s after my telemetry session. It used the scripts already on CRB (by its text it writes `go-direct.sh` and `go2-direct.sh` there, without the boot-id line), so its results in `arm-crb/tests/2026-11-26-whole-chip-7200-manual-010958Z` hold no hardware record.
+- The handoff got one more sentence in section 9 (step 3 of the three added steps: on CRB nothing is switched off).
 
 Things that cost time in this session: my tool shell wraps `cd` and prints a folder listing, which polluted a captured evidence file (use `builtin cd`); a driver started with `nohup ... &` ignores SIGINT, so atx is started through `env --default-signal=INT`.
 

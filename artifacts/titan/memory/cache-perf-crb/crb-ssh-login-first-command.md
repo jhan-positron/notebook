@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: reference
   originSessionId: b662db86-cbfe-4b4a-a59a-37f11dacb0e7
-  modified: 2026-11-25T05:37:05.172Z
+  modified: 2026-11-26T22:21:03.272Z
 ---
 
 The agent session on the Linux server runs as root with HOME=/home/jhan. A plain `ssh 192.168.2.45` tries `root@` and fails with "Permission denied". This command worked on 2026-11-20:
@@ -21,6 +21,8 @@ First command of a login, all without sudo:
 - `uptime -s` and `cat /proc/sys/kernel/random/boot_id` (tells whether the board rebooted since the last session)
 
 Root: the account `jhan` has `sudo` without a password since 2026-11-02 (`crb/plan-2026-11-02.md` line 203: "Jibin made sudo passwordless"; the inspection record of 2026-10-30 still says that a password is needed). So `sudo -n` works from a session, but each root command still needs the user's approval for the task. The five block notices of 2026-11-23 and 2026-11-24 came 1.2 h to 7.6 h before the block start, and blocks also run at night (for example 04:00 to 07:32 UTC), so read the channel right before each login.
+
+Other sessions of the user can use CRB too. On 2026-11-26 a second session started a 21-minute test 9 min 15 s after my session had ended, and neither knew of the other. The marker file and the block notices only cover Jeremy's runs. So in the first command also list the processes of `jhan` (`pgrep -u jhan -a`), and start nothing while a `go.sh`, `go2.sh`, `ra.sh`, `rx.sh` or benchmark process runs or the load is not near 0.
 
 A login shell there is limited to CPUs 0-119 (`Cpus_allowed_list`), so `nproc` prints 120, not 128. This is not a change of the boot options.
 

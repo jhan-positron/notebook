@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: reference
   originSessionId: c2b16a44-9547-430d-94e1-af6e41e98140
-  modified: 2026-11-25T01:32:27.477Z
+  modified: 2026-11-26T20:10:15.703Z
 ---
 
 Jeremy asked Jibin (1:1, 2026-11-23) to run the emulator directly instead of through Jesse.
@@ -29,5 +29,7 @@ Jeremy asked Jibin (1:1, 2026-11-23) to run the emulator directly instead of thr
 - `ga13ut01.cadence.com` resolves and answers on port 22 from the container. No login was tried.
 
 - Spokane driver host: `ssh jhan@palladium-94a4` works from the container without a password. It mounts `/home`, `/scratch`, `/emu`, `/tools`, `/ice`.
+
+**Status note for Jibin (written 2026-11-26 at Jibin's request):** `~/workspace/titan/cache-perf/asimov/status/use-emulator-note.md`. Tracker project `run-the-asimov-emulator-myself` in `~/workspace/ai-proj/status/` (skill jibin-tracker) holds one status and four open to-dos. Update both when the state changes.
 
 **First run, state on 2026-11-24 17:30 PST:** prepared, NOT launched; waiting for Jibin's yes for that one launch. It is a Spokane repeat of Jacob's GA13 request #4045 (`cme-perf` row set `pf`). Run tree `/scratch/jhan/agent-builds/asimov-a10181848-pf` (worktree of `~/dev/asimov` at `5645dbfd1`), boot files and reference logs `/scratch/jhan/agent-builds/cme-perf-pf2/`, launch script `launch-spokane-pf.sh` there (run it on `palladium-94a4`). Spokane works again: queue request 1997 finished with exit code 0 on 2026-11-24. The details and the side effect on the release build folder are in `models.md` section 3 and 4. Related: [[verify-other-agents]].
