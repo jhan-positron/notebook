@@ -27,6 +27,30 @@ newer than handoffs/check-CI.md and handoffs/share-3bda-with-bill.md in the
 notebook repo (checked out at ~/workspace/notebook), use your memory rules;
 otherwise use the notebook rules.
 
+## andoria-b1a3 (AMD machine of the nightly tests, added 2026-11-30)
+Rhys Jordan, the owner of the nightly tests, offered andoria-b1a3 on
+2026-11-30 for our runs between two nightly tests. Use it only when the user
+names it for the task. Login: `ssh jhan@andoria-b1a3` (no sudo). Read the
+how-to before the first action: ~/workspace/notebook/handoffs/andoria-b1a3.md
+
+- The nightly test holds the machine from about 03:05 UTC to about 11:45 UTC
+  (19:05 to 03:45 PST). The lease file /run/lock/systems-test-ci.lease says
+  whether it holds the machine now. Check it before every run and between
+  runs. Never write or remove this file. Only the nightly test writes it.
+- Every process of ours must have ended by 02:15 UTC (18:15 PST). A root
+  timer prepares the machine at 02:45 UTC. It ends only programs named
+  runtron or rinzler. When another program still holds a huge page file at
+  that time, the timer leaves the services of the nightly test down.
+- Change no kernel setting and no CPU register there. Nothing restores them.
+- Between two nightly tests the engines rinzler@0 and rinzler@1 hold all 8
+  FPGA cards and all huge pages. Stop them only when the user allowed it for
+  the task, only when they are idle, and through platformd
+  (POST /api/inference/down). Do not start them again.
+- Before every run window, run
+  ~/workspace/intel-AMX/exec/amd-mech-20261130/b1a3-state.sh (read only).
+  Keep its output with the results, and report the load in every
+  performance report.
+
 Do not use other delphi or andoria machine unless user specifically mentioned.
 
 ## agentsrv and its claude-dev container (added 2026-11-20)
@@ -61,6 +85,18 @@ user, the agents included.
   one action.
 - The Asimov repos are cloned under ~/dev. Start emulator sessions there.
   Builds go under /scratch/jhan/agent-builds.
+
+# Slack (added 2026-11-30)
+
+DO NOT post a message to Slack unless I specifically ask you to post a
+message. Reading and searching Slack is allowed.
+
+- "Post" covers channel messages, thread replies, direct messages, scheduled
+  messages and commands to bots (for example the Watson reservation bot).
+- A task goal such as "reserve machine X" or "find out Y" is not a request to
+  post.
+- When a task needs a message, write the draft in the chat, name the channel
+  and the receiver, and wait for my word.
 
 # English
 
@@ -119,6 +155,16 @@ When generate file, HTML is default.
 
 Use a LIGHT background always (single-theme light,
 not OS-theme-following).
+
+# Reports: quote my prompt (added 2026-12-03)
+
+When you report back at the console on a prompt of mine, quote my prompt at
+the top of the report.
+
+- When my prompt holds several items and the report is itemized, use each
+  prompt item as the subtitle of its report item.
+- Do the same in every report file that you generate.
+- The prompt goes above the "Short version".
 
 # For programming questions: show the code/solution first, explain afterwards
 
