@@ -8481,7 +8481,7 @@ Related: [claude_20261121-20261124_whole-chip-test-code-and-data-inventory.md](.
 - `memory/cache-perf-crb/crb-go-sh-remove-boot-id-todo.md` -> `claude-agentsrv:/home/jhan/.claude/projects/-home-jhan-workspace-titan-cache-perf-crb/memory/crb-go-sh-remove-boot-id-todo.md` (8201 bytes)
 - `memory/cache-perf-crb/crb-whole-chip-code-data-list-2026-11-21.md` -> `claude-agentsrv:/home/jhan/.claude/projects/-home-jhan-workspace-titan-cache-perf-crb/memory/crb-whole-chip-code-data-list-2026-11-21.md` (5722 bytes)
 
-Related: [claude_20261123-20261124_asimov-emulator-model-knowledge-sharing.md](../../handoffs/claude_20261123-20261124_asimov-emulator-model-knowledge-sharing.md)
+Related: [claude_20261123-20261126_asimov-emulator-model-knowledge-sharing.md](../../handoffs/claude_20261123-20261126_asimov-emulator-model-knowledge-sharing.md)
 
 - `dev/AGENTS.md` -> `claude-agentsrv:/home/jhan/dev/AGENTS.md` (15196 bytes)
 - `exec/scratch-relocated/c2b16a44/codex-prompt-dev.json` -> `claude-agentsrv:/home/jhan/workspace/titan/exec/scratch-relocated/c2b16a44/codex-prompt-dev.json` (111844 bytes). origin: `claude-agentsrv:/tmp/claude-0/-home-jhan-workspace-titan-cache-perf-asimov/c2b16a44-9547-430d-94e1-af6e41e98140/scratchpad/codex-prompt-dev.json`
@@ -8496,7 +8496,7 @@ Related: [claude_20261123-20261124_asimov-emulator-model-knowledge-sharing.md](.
 - `reference-scratch/jhan/agent-builds/cme-perf-pf2/ref-run-4045/tool/check_cme_perf.py` -> `claude-agentsrv:/scratch/jhan/agent-builds/cme-perf-pf2/ref-run-4045/tool/check_cme_perf.py` (45868 bytes)
 - `reference-scratch/jhan/agent-builds/cme-perf-pf2/ref-run-4045/uartout/uart_0.log` -> `claude-agentsrv:/scratch/jhan/agent-builds/cme-perf-pf2/ref-run-4045/uartout/uart_0.log` (11299 bytes)
 
-Related: [claude_20261124-20261125_go-sh-script-walkthrough.md](../../handoffs/claude_20261124-20261125_go-sh-script-walkthrough.md)
+Related: [claude_20261124-20261126_go-sh-script-walkthrough.md](../../handoffs/claude_20261124-20261126_go-sh-script-walkthrough.md)
 
 - `cache-perf/crb/results/tlm-first-20261126T005826Z/decoded-bulk-0.txt` -> `claude-agentsrv:/home/jhan/workspace/titan/cache-perf/crb/results/tlm-first-20261126T005826Z/decoded-bulk-0.txt` (7329 bytes)
 - `cache-perf/crb/results/tlm-first-20261126T005826Z/decoded-bulk-1.txt` -> `claude-agentsrv:/home/jhan/workspace/titan/cache-perf/crb/results/tlm-first-20261126T005826Z/decoded-bulk-1.txt` (6787 bytes)
@@ -8754,4 +8754,71 @@ Related: [claude_20261125_manual-run-sh-for-crb-perf-capture.md](../../handoffs/
 
 - `memory/ai-proj/MEMORY.md` -> `claude-agentsrv:/home/jhan/.claude/projects/-home-jhan-workspace-ai-proj/memory/MEMORY.md` (236 bytes)
 - `memory/ai-proj/crb-memories-live-in-titan-cache-perf-crb.md` -> `claude-agentsrv:/home/jhan/.claude/projects/-home-jhan-workspace-ai-proj/memory/crb-memories-live-in-titan-cache-perf-crb.md` (1714 bytes)
+
+
+## Batch: 2026-12-04 SCOPE:auto run (Claude, claude-dev-eros)
+
+Registered by the 2026-12-04 `SCOPE: auto` handoff run of claude-handoff-generation-prompt.md. `claude-dev-eros` is the podman container on the dev server `dev-eros`, where Claude Code runs since 2026-11-27. It mounts the same home directory as `claude-agentsrv`, so a canonical path that an earlier batch wrote with the host name `claude-agentsrv:` or `agentsrv:` under `/home/jhan` names the same file. `/tmp` is not shared between the two containers. Repo path -> canonical path (bytes). Canonical -> repo; edit the canonical file first.
+
+Mappings used by the new files of this batch (repo prefix -> canonical prefix, files):
+
+- `cache-perf/` -> `claude-dev-eros:/home/jhan/workspace/titan/cache-perf/` (3 files)
+- `reference-scratch/` -> `claude-dev-eros:/scratch/` (1 file)
+
+Refreshed from their canonical files on 2026-12-04 (registered earlier, content changed since): `memory/cache-perf-asimov/asimov-emulator-self-serve-sources.md`, `memory/cache-perf-crb/MEMORY.md`, `memory/cache-perf-crb/crb-hw-record-2026-11-24.md`, `memory/cache-perf-crb/crb-ssh-login-first-command.md`.
+
+Covers 3 handoff(s) written or updated on 2026-12-04 (see "Related" on each entry). Preserved: 4 files, 0.20 MiB in this topic. Files of these handoffs that were not copied, one reason per file (the per-file inventories are in the `.lineage.md` companions named under each report page):
+
+- (regenerable: plugin registry or plugin cache that Claude Code installs from a git repository): 594 files
+- (private configuration: Codex home folder (install packages, session store, config), not copied into a public repository): 282 files
+- (private configuration: not copied into a public repository): 5 files
+- (no value used: empty file): 3 files
+- (on claude-sw-dev-01: directory or size not recorded, not fetched): 3 files
+- (uncommitted file of the git checkout /home/jhan/workspace/ai-proj: that repository preserves it once it is committed): 2 files
+- (size): 2 files
+- (session transcript: stays in the session store): 1 files
+- (pre-edit copy of a file preserved at its current state): 1 files
+- held back at the gate (email address inside, no explicit yes): 1 files
+
+Reason names: `provenance` = logs, compiled binaries, .pyc files, raw per-run captures of the engine processes (`l2/logs/`), raw workflow outputs and other rule-4 classes of the prompt. `size` = a file above 5 MiB. `regenerable` = a command rebuilds the file. `duplicate (<repo path>)` = the same bytes are already held at that repo path. `vendor material` and `private configuration` = not copied while the repository is public. `held back at the gate` = load snapshots that name the accounts of other users, files with an internal IP address, an email address or a share key of a published page, raw exports of private sources and process lists; proposed at the gate and not approved by an explicit yes.
+
+### Report pages and their lineage
+
+#### cache-perf/asimov/status/use-emulator-note.md
+
+- mirror of `claude-dev-eros:/home/jhan/workspace/titan/cache-perf/asimov/status/use-emulator-note.md` (19005 canonical bytes). Related: [claude_20261123-20261126_asimov-emulator-model-knowledge-sharing.md](../../handoffs/claude_20261123-20261126_asimov-emulator-model-knowledge-sharing.md)
+- generator: none (the session wrote the note by hand with one Write call and two edits)
+- input: the session's own context after the compaction summary of 2026-11-24 18:28, /home/jhan/workspace/notebook/skills/asimov-emu-models/models.md, /scratch/jhan/agent-builds/cme-perf-pf2/README.md and /scratch/jhan/agent-builds/cme-perf-pf2/ref-run-4045/RUN-REPORT.md
+- input built by: Jacob's GA13 run #4045 of 2026-10-23 for the three reference rows; the read-only commands of this session on alpha and palladium-94a4, on 2026-11-23 and 2026-11-24, for the queue facts and the release facts
+- sources: `/scratch/jhan/agent-builds/cme-perf-pf2/ref-run-4045/RUN-REPORT.md`: preserved RUN-REPORT.md; `/home/jhan/workspace/notebook/skills/asimov-emu-models/models.md`: nothing preserved
+- regenerate: none
+- regenerate unverified (no generator: the page was written or edited directly)
+- inventory: [use-emulator-note.md.lineage.md](cache-perf/asimov/status/use-emulator-note.md.lineage.md) (3 lines)
+
+#### cache-perf/crb/new-test-kernel/status/status.html
+
+- mirror of `claude-dev-eros:/home/jhan/workspace/titan/cache-perf/crb/new-test-kernel/status/status.html` (118762 canonical bytes). Related: [claude_20261124-20261126_go-sh-script-walkthrough.md](../../handoffs/claude_20261124-20261126_go-sh-script-walkthrough.md)
+  Rendered view: https://htmlpreview.github.io/?https://github.com/jhan-positron/notebook/blob/main/artifacts/titan/cache-perf/crb/new-test-kernel/status/status.html
+- generator: /home/jhan/workspace/titan/cache-perf/crb/tmp/agent-scratch/hw-record-2026-11-24/status-page/make_status.py
+- input: /home/jhan/.claude/projects/-home-jhan-workspace-titan-cache-perf-crb-new-test-kernel/9b54dcc5-d417-461d-9dcc-1710acea784e.jsonl (13 entries taken by line number: 324, 1108, 1141, 1513, 1549, 1908, 1944, 2124, 2133, 2269, 2277, 2501, 2531), and the notes on each point that are written inside the generator (its lists EXCHANGES and WAITS)
+- input built by: Claude Code writes the transcript. The session wrote the notes by hand from the files under sources, from one Slack read of 2026-11-26 14:03 Pacific (kept in the transcript only) and from git commands in /home/jhan/workspace/ai-proj.
+- sources: `/home/jhan/workspace/ai-proj/arm-crb/status/2026-11-24-hw-record-handoff.md`: nothing preserved; left behind (uncommitted file of the git checkout /home/jhan/workspace/ai-proj: that repository preserves it once it is committed) 2026-11-24-hw-record-handoff.md; `/home/jhan/workspace/titan/cache-perf/crb/results/tlm-first-20261126T005826Z`: preserved atx-collect-help.txt, atx-expert-collect-help.txt, atx-expert-help.txt, atx-help.txt, atx.astl, atx.stdout, atx_interval.csv, atx_summary.csv, bulk-0.txt, bulk-1.txt, cfgde-after-atx-0.txt, cfgde-after-atx-1.txt ...; left behind (no value used: empty file) atx.stderr, decoded-bulk-0.err, decoded-bulk-1.err; `/home/jhan/workspace/ai-proj/arm-crb/tests/2026-11-26-whole-chip-7200-manual-010958Z`: no files found under it; `/home/jhan/workspace/ai-proj/arm-crb/manual-run.sh`: nothing preserved; left behind (uncommitted file of the git checkout /home/jhan/workspace/ai-proj: that repository preserves it once it is committed) manual-run.sh; `/home/jhan/workspace/ai-proj/status/tracker.json`: nothing preserved; left behind (uncommitted file of the git checkout /home/jhan/workspace/ai-proj: that repository preserves it once it is committed) tracker.json
+- regenerate: python3 -B -I /home/jhan/workspace/titan/cache-perf/crb/tmp/agent-scratch/hw-record-2026-11-24/status-page/make_status.py --out <OUT> --now "2026-11-26 22:20"  (needs pandoc and the transcript; tested on 2026-12-04, output byte-equal to the page)
+- regenerate unverified (the rebuild from the canonical files is byte-identical; the generator reads inputs that are not in the repository: 1 file left behind (session transcript: stays in the session store) (9b54dcc5-d417-461d-9dcc-1710acea784e.jsonl; 33425861 bytes))
+- inventory: [status.html.lineage.md](cache-perf/crb/new-test-kernel/status/status.html.lineage.md) (50 lines)
+
+### All files of this batch
+
+Repo path -> canonical path (bytes). `origin:` = the session-store or scratchpad path a relocated file was copied from (history only, never fetched again).
+
+Related: [claude_20261123-20261126_asimov-emulator-model-knowledge-sharing.md](../../handoffs/claude_20261123-20261126_asimov-emulator-model-knowledge-sharing.md)
+
+
+Related: [claude_20261124-20261126_go-sh-script-walkthrough.md](../../handoffs/claude_20261124-20261126_go-sh-script-walkthrough.md)
+
+- `cache-perf/crb/tmp/agent-scratch/hw-record-2026-11-24/status-page/make_status.py` -> `claude-dev-eros:/home/jhan/workspace/titan/cache-perf/crb/tmp/agent-scratch/hw-record-2026-11-24/status-page/make_status.py` (66456 bytes)
+
+Related: [claude_20261127_ai-agent-server-selection-beyond-agentsrv.md](../../handoffs/claude_20261127_ai-agent-server-selection-beyond-agentsrv.md)
+
+- `reference-scratch/jhan/claude-dev-transfer-20261127/Containerfile` -> `claude-dev-eros:/scratch/jhan/claude-dev-transfer-20261127/Containerfile` (488 bytes)
 
