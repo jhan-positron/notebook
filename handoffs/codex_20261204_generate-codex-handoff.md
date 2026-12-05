@@ -45,18 +45,18 @@ All paths in this section are on `claude-dev-eros`.
 
 ## Current state
 
-The user approved the nine-file batch on 2026-12-04. Publication is proceeding from an isolated checkout. Five excluded chats remain untouched. The notebook has pre-existing work and a concurrent preservation run. Neither belongs in this run’s commit automatically.
+The user approved the nine-file batch on 2026-12-04. The approved batch was committed and pushed from an isolated checkout. All nine approved file contents were verified against origin/main. Five excluded chats remain untouched. The notebook has pre-existing work and a concurrent preservation run. Neither belongs in this run’s commit automatically.
 
 The concurrent run pushed the reviewed skill and plan documents. All five previously untracked mirrors match origin/main at d26ef4d824797903decbd61f134296cdeb12f57e. This approved batch adds the earlier skill baseline and its registry entry. The artifact audit found missing canonical paths, an existing HTML content conflict, and documents changing during another active experiment. The report distinguishes these exceptions from approved preservation candidates. Unresolved mappings and unreachable paths remain unverified.
 
 ## Open items / next steps
 
-- Approval is recorded. Complete publication and verify all nine approved paths against origin/main. Do not use the shared working tree or its index.
+- Publication is complete. The shared working tree and index were not used for commits. Remaining work concerns only the deferred artifact audit and refresh decisions.
 - Recheck source hashes before copying. Stop for a new decision if a proposed source changed.
 - The concurrent run’s five mirrors are confirmed on origin/main. Their complete measurement lineage remains outside this run’s certification.
 - Keep the prior HTML content conflict and the ongoing experiment separate from this proposed handoff batch. Resolve the remaining artifact mappings before claiming a complete mirror audit.
-- After an approved push containing artifact changes, fetch origin. Compare every approved local file's Git blob ID with `origin/main`, including files that might have been omitted accidentally.
-- Update this handoff with the actual commit and push outcome after approval. Do not infer approval from silence.
+- Publication verification fetched origin and compared all nine approved local Git blob IDs with origin/main. All matched.
+- The publication outcome is recorded below. Do not treat approval of this batch as approval of deferred refreshes or restoration actions.
 
 ## Gotchas & decisions
 
@@ -68,4 +68,11 @@ The concurrent run pushed the reviewed skill and plan documents. All five previo
 
 ## Approved publication
 
-The user approved all nine proposed paths on 2026-12-04. The isolated checkout started at origin/main commit `d26ef4d824797903decbd61f134296cdeb12f57e`. The registry append preserves that commit’s existing entries. Final commit and remote verification results will be recorded after publication.
+The user approved all nine proposed paths on 2026-12-04. The isolated checkout started at origin/main commit `d26ef4d824797903decbd61f134296cdeb12f57e`. The registry append preserves that commit’s existing entries. The batch pushed successfully through `127be395745fe523f0207dbbfa6690b7c15e1ca1`. A fetch and blob comparison then verified **on origin/main: 9 of 9 files, contents match**. This publication receipt updates only already-approved paths.
+
+Commits in the approved batch:
+
+- `244c6ea022e276b26574e7c6b12816419f70996b` — Add Codex handoff: draft-present-investigation-report (20261130..20261201)
+- `160e4253e4b10cbb96bdbddc4803d7c2408de270` — Add Codex handoff: review-pr5666-placement-handoff (20261130..20261130)
+- `2a6e7e5946986234ed3f3856e3253e98ea7e2e12` — Add Codex handoff: evaluate-skill-against-pyramid (20261202..20261202)
+- `127be395745fe523f0207dbbfa6690b7c15e1ca1` — Add Codex handoff: generate-codex-handoff (20261204..20261204)
