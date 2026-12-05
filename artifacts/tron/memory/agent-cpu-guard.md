@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 7cfe37b4-21a7-4543-b6b6-92b7c8bbe48d
-  modified: 2026-11-21T04:56:55.014Z
+  modified: 2026-11-28T17:34:58.713Z
 ---
 
 Installed 2026-11-20 (about 20:26 PST) after the throttling incident in
@@ -68,3 +68,21 @@ container cgroup tree is read-only and has no cpu controller).
   persistence with each config change).
 - The unpinned control run deliberately stalls every session of jhan; keep it
   to a few seconds and say so in the report.
+
+Update 2026-11-27 (dev pool): the guard's host list also has
+`dev-*|claude-dev-*` (CPUs 26-31). Measured in the dev-eros container with
+Codex 0.172.0 and bash 5.1.16: `codex sandbox bash -c nproc` printed 32 although
+BASH_ENV was in the environment. Cause, measured: inside the Codex sandbox
+`getpeername(stdin)` fails with EPERM (ENOTSOCK outside), bash then acts as if
+a remote shell daemon started it, reads /etc/bash.bashrc and ~/.bashrc, and
+skips BASH_ENV (seen with `bash -x`). Fix on dev-eros only: a hook in
+`~/claude-dev-eros-setup.sh` sources the guard when BASH_ENV names it and
+AGENT_CPU_GUARD is unset; after it `codex sandbox bash -c nproc` and
+`bash -lc nproc` print 6. Measured 2026-11-28 on dev-eros: the bash child of a
+live `codex-linux-sandbox` process had Cpus_allowed_list 26-31, and a Claude
+Code Bash call printed nproc 6. A plain `podman exec ... bash -lc nproc` prints
+32 there (no BASH_ENV outside an agent), which is expected. Not measured:
+agentsrv (last verified 2026-11-20 with app-server 0.167.2; no
+exec in that container allowed). Before trusting the guard under Codex on any
+host, run `nproc` in a Codex session there. No model call is needed for the
+sandbox probe: `codex sandbox bash -c nproc`.

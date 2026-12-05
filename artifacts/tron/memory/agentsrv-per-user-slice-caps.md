@@ -70,3 +70,5 @@ any future diagnosis of claude-dev read-only and host-side as well).
 Related: [[claude-box-keepalive-pkill-hazard]],
 [[ssh-agent-per-login-keyring-quota]], [[herdr-agentsrv-topology-2026-10-03]],
 [[agentsrv-container-single-uid-namespace]].
+
+Update 2026-11-27: the same drop-in file with the same values is on alpha, sw-dev-01 and all dev pool members (read on each host). See [[dev-host-choice-2026-11-27]].

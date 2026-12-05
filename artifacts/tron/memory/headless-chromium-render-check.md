@@ -18,3 +18,5 @@ The claude-dev container (Ubuntu 22.04, root, no node/browser preinstalled) can 
 
 **Why:** the user's house rule is HTML output with charts, and the dataviz skill requires looking at the rendered result; without this the only check was reading the code.
 **How to apply:** reuse the apt libs (already present), recreate the venv if the scratchpad is gone, and screenshot per figure. Related: [[tron-concepts-page-2026-09-19]].
+
+- 2026-11-27: the claude-dev container on sw-dev-01 (hostname `claude-sw-dev-01`) does not have the 13 libs, and its apt index is empty. Working recipe without any system change: a private apt cache in the scratchpad (`apt-get -o Dir::State::lists=$S/aptlists -o Dir::Cache=$S/aptcache -o Debug::NoLocking=1 update`, then `download` the 13 packages plus libdrm2 libwayland-server0 libxcb-randr0 libxi6 libasound2-data), `dpkg -x` each into `$S/libroot`, and run the cached chrome-headless-shell with `LD_LIBRARY_PATH=$S/libroot/usr/lib/x86_64-linux-gnu`.
