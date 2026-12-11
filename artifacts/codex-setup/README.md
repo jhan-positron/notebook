@@ -259,3 +259,21 @@ Related: [claude_20261202_report-investigation-skill-through-pyramid-lens.md](..
 
 - `skills/report-investigation/SKILL.md` -> `claude-dev-eros:/home/jhan/.codex/skills/report-investigation/SKILL.md` (4778 bytes)
 
+
+## Codex conversation exporter preservation — 2026-12-11
+
+Current canonical snapshots captured on claude-dev-eros. Historical installation and review conclusions remain dated in the related handoffs. New proposed root `claude-dev-eros:/home/jhan/workspace/ai-runs/conversation-exporter/` maps to `artifacts/codex-setup/conversation-exporter/`.
+
+Batch: 9 files, 0.042 MiB. Generated conversation archives and personal config.toml are left in their existing storage. The old temporary updater is superseded by the current installed source and is not copied. Source-development and installed trees are preserved separately because each has its own tests and installation history.
+
+Related: [Hook design and installation](../../handoffs/codex_20261207-20261208_run-hook-design-review.md), [Version-neutral logging update](../../handoffs/codex_20261208-20261209_verify-conversation-logging-hook.md), [Final-answer-only logs](../../handoffs/codex_20261210_simplify-codex-conversation-logs.md).
+
+- `conversation-exporter/README.md` -> `claude-dev-eros:/home/jhan/workspace/ai-runs/conversation-exporter/README.md` (4449 bytes). SHA-256: `447dd4284e330f09ca62209d04b00c19560e88b2524b796678977a5a3301c8e4`.
+- `conversation-exporter/archive.py` -> `claude-dev-eros:/home/jhan/workspace/ai-runs/conversation-exporter/archive.py` (15383 bytes). SHA-256: `2d50ef88cfd5d7dcccf0e347a71e1161c446e7db332bb672944e68a1cc9b4457`.
+- `conversation-exporter/check_archive.py` -> `claude-dev-eros:/home/jhan/workspace/ai-runs/conversation-exporter/check_archive.py` (4365 bytes). SHA-256: `95f5527d445fa0489fd543b7f6ad5e602ceb67ada0fdc3a527b4f3b2ddec85ec`.
+- `conversation-exporter/export_conversation.py` -> `claude-dev-eros:/home/jhan/workspace/ai-runs/conversation-exporter/export_conversation.py` (1390 bytes). SHA-256: `0b0c0aa2374997c9b01ce4a6f74e5fd810c86dc017b34cc731b7bfd3120f11af`.
+- `conversation-exporter/installation.json` -> `claude-dev-eros:/home/jhan/workspace/ai-runs/conversation-exporter/installation.json` (552 bytes). SHA-256: `ad0b98e8b5272778a7aa896890483e51cfb40aae64d567b43f5e2665778f799d`.
+- `conversation-exporter/readers/__init__.py` -> `claude-dev-eros:/home/jhan/workspace/ai-runs/conversation-exporter/readers/__init__.py` (42 bytes). SHA-256: `98dcea31768e51c5ac73cfc45627ee0cec1e9a963a4e9977547f9d324e014a45`.
+- `conversation-exporter/readers/codex.py` -> `claude-dev-eros:/home/jhan/workspace/ai-runs/conversation-exporter/readers/codex.py` (6461 bytes). SHA-256: `bc5694b049673ecf57432bf56c985033c544c00eb72c0efc59b49ef5369a0ac6`.
+- `conversation-exporter/run_client.py` -> `claude-dev-eros:/home/jhan/workspace/ai-runs/conversation-exporter/run_client.py` (1469 bytes). SHA-256: `1d852ee13e615ac4279ad9f474c693630c19e0af485c92fc59cc0f9bc3d676da`.
+- `conversation-exporter/tests/test_exporter.py` -> `claude-dev-eros:/home/jhan/workspace/ai-runs/conversation-exporter/tests/test_exporter.py` (9484 bytes). SHA-256: `6d28e595b0f1e9d5d3a255f3e6d4a1548ca1441d4f3df151cfb9e2fb23a29640`.

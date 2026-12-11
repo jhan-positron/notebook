@@ -1024,3 +1024,27 @@ Canonical root mapping for this batch: `claude-dev-eros:/home/jhan/workspace/ran
   Related: [Draft present-investigation-report](../../handoffs/codex_20261130-20261201_draft-present-investigation-report.md), [Evaluate skill against Pyramid](../../handoffs/codex_20261202_evaluate-skill-against-pyramid.md).
 
 The concurrent preservation run pushed the signed Pyramid skill, its review record, and the signed placement plan and review. On 2026-12-04, all five local copies matched origin/main at d26ef4d824797903decbd61f134296cdeb12f57e. They are not recopied in this batch. This run’s approval report records the remaining artifact audit limits.
+
+## Codex conversation exporter preservation — 2026-12-11
+
+Current canonical snapshots captured on claude-dev-eros. Historical installation and review conclusions remain dated in the related handoffs. Source root `claude-dev-eros:/home/jhan/workspace/random/` maps to `artifacts/tron/random/`.
+
+Batch: 15 files, 0.150 MiB. Generated conversation archives and personal config.toml are left in their existing storage. The old temporary updater is superseded by the current installed source and is not copied. Source-development and installed trees are preserved separately because each has its own tests and installation history.
+
+Related: [Hook design and installation](../../handoffs/codex_20261207-20261208_run-hook-design-review.md), [Version-neutral logging update](../../handoffs/codex_20261208-20261209_verify-conversation-logging-hook.md), [Final-answer-only logs](../../handoffs/codex_20261210_simplify-codex-conversation-logs.md).
+
+- `random/conversation-exporter/README.md` -> `claude-dev-eros:/home/jhan/workspace/random/conversation-exporter/README.md` (3853 bytes). SHA-256: `bbd10ba672c6c2224bf132d327cb8dbacfd9d53c7c4171428c5a30eab7bc003e`.
+- `random/conversation-exporter/archive.py` -> `claude-dev-eros:/home/jhan/workspace/random/conversation-exporter/archive.py` (15363 bytes). SHA-256: `85668abf7aec2a6eb1c67e2b557ce8e78179e8ac814be2a688cb444051eb5e94`.
+- `random/conversation-exporter/check_archive.py` -> `claude-dev-eros:/home/jhan/workspace/random/conversation-exporter/check_archive.py` (4365 bytes). SHA-256: `95f5527d445fa0489fd543b7f6ad5e602ceb67ada0fdc3a527b4f3b2ddec85ec`.
+- `random/conversation-exporter/export_conversation.py` -> `claude-dev-eros:/home/jhan/workspace/random/conversation-exporter/export_conversation.py` (1050 bytes). SHA-256: `0331533ae744a1b0178cd83cf28d80b59f1056f7579ae9e48ec0f584f9ac944a`.
+- `random/conversation-exporter/install_codex.py` -> `claude-dev-eros:/home/jhan/workspace/random/conversation-exporter/install_codex.py` (4586 bytes). SHA-256: `e535dee2766e9cf77ef738eb961a99632e11ca02e4ba5d5cbb7d7023b9e9eb2c`.
+- `random/conversation-exporter/installation-verification.json` -> `claude-dev-eros:/home/jhan/workspace/random/conversation-exporter/installation-verification.json` (603 bytes). SHA-256: `5c465efc96aa60b71ec5b6b2fb947c2d621825a62d5e4a7a41480b08f3a3dbdf`.
+- `random/conversation-exporter/readers/__init__.py` -> `claude-dev-eros:/home/jhan/workspace/random/conversation-exporter/readers/__init__.py` (42 bytes). SHA-256: `98dcea31768e51c5ac73cfc45627ee0cec1e9a963a4e9977547f9d324e014a45`.
+- `random/conversation-exporter/readers/codex.py` -> `claude-dev-eros:/home/jhan/workspace/random/conversation-exporter/readers/codex.py` (6528 bytes). SHA-256: `69b0f1b1be13ab56a6ca9bd0891acbad2f28429a3738ef5c7be41325e7eec43f`.
+- `random/conversation-exporter/run_client.py` -> `claude-dev-eros:/home/jhan/workspace/random/conversation-exporter/run_client.py` (1469 bytes). SHA-256: `1d852ee13e615ac4279ad9f474c693630c19e0af485c92fc59cc0f9bc3d676da`.
+- `random/conversation-exporter/tests/fixtures/codex-0.174.0-sanitized.jsonl` -> `claude-dev-eros:/home/jhan/workspace/random/conversation-exporter/tests/fixtures/codex-0.174.0-sanitized.jsonl` (27690 bytes). SHA-256: `c641658e99e673f753907f6f928024d9ae91a7bb389b5719b4ab12760b514464`.
+- `random/conversation-exporter/tests/real-validation.json` -> `claude-dev-eros:/home/jhan/workspace/random/conversation-exporter/tests/real-validation.json` (872 bytes). SHA-256: `e0651d47db0615042a3d0eea32b155b52fd64289e4ce9a51f46363c3e7eca7a2`.
+- `random/conversation-exporter/tests/test_archive.py` -> `claude-dev-eros:/home/jhan/workspace/random/conversation-exporter/tests/test_archive.py` (11609 bytes). SHA-256: `ba9957dceeadd358afd9d93c033f93951a0c33beb64cae2e3a68e43acf3cbc73`.
+- `random/conversation-exporter/verify_installation.py` -> `claude-dev-eros:/home/jhan/workspace/random/conversation-exporter/verify_installation.py` (5314 bytes). SHA-256: `07f63290bbf8eb81f0a56498b70d7c296ce396c30fcf38b6ec34b35abb83d0ed`.
+- `random/codex-claude-hook-design.md` -> `claude-dev-eros:/home/jhan/workspace/random/codex-claude-hook-design.md` (32087 bytes). SHA-256: `ae2218edf67f5a300168cd5f19be3adcd000b25e6c312027417cf93fbbe772c2`.
+- `random/codex-claude-hook-design.md.review.md` -> `claude-dev-eros:/home/jhan/workspace/random/codex-claude-hook-design.md.review.md` (41361 bytes). SHA-256: `bfffca8b795f4562dfb14d77c5327dfbba4f577007aabf7d10fdafe63e39da65`.
