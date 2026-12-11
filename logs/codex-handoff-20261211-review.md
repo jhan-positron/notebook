@@ -1,6 +1,6 @@
 # Codex handoff approval report — 2026-12-11
 
-**Batching and publication approved.** The user explicitly approved committing and pushing this 44-file batch. The user approved putting handoffs and conversation-exporter artifacts in the first approval batch and handling measurement/report preservation separately. The exact 44 publication paths are listed below. Source hashes and origin/main were rechecked after that decision; all candidate sources still match and origin/main remains at b9298e27.
+**Published and verified.** The user approved the 44-file handoff/exporter batch. It was pushed through `fc39d0e52827f3e816e4a4bc5bb65876fd1c04df`. A fetch and Git content comparison verified **on origin/main: 44 of 44 files, contents match**. Measurement/report preservation remains a separate batch.
 
 ## Proposed batch
 
@@ -11,7 +11,7 @@
 - All dates use America/Los_Angeles. Titles come from the latest session-index records. Every session-index identity reconciles with a rollout.
 - Source and installed exporter tests passed from staged copies: 15 and 14 tests respectively. No live exporter, configuration or hardware was changed by these checks.
 
-## Why approval and batching are requested
+## Approval and batching decision
 
 The invoked [prompt](../codex-handoff-generation-prompt.md), Step 5.3, says: **“Wait for my explicit approval.”** Its quality bar says: **“If `SCOPE: auto` expands to too much work for one reliable run, ask me to approve a smaller batch or an explicit `add chats:` scope.”**
 
@@ -320,7 +320,7 @@ Evidence coverage: `claude-dev-eros:/home/jhan/codex-home-claude-dev-eros/sessio
   - Transcript: claude-dev-eros:/home/jhan/codex-home-claude-dev-eros/sessions/2026/12/11/rollout-2026-12-11T14-56-22-01a26752-6220-7501-8283-4486a12ee61f.jsonl
   - App link: codex://threads/01a26752-6220-7501-8283-4486a12ee61f
 
-Body summary: Prepared 15 handoffs and a 24-file exporter package, audited 32,585 registered artifacts, and isolated work after a pull collision. Publication and artifact batching remain pending.
+Body summary: Prepared 15 handoffs and a 24-file exporter package, audited 32,585 registered artifacts, and isolated work after a pull collision. The first batch is published and verified. Measurement/report preservation remains deferred.
 
 Evidence coverage: `claude-dev-eros:/home/jhan/codex-home-claude-dev-eros/sessions/2026/12/11/rollout-2026-12-11T14-56-22-01a26752-6220-7501-8283-4486a12ee61f.jsonl`; substantive user/assistant messages and relevant tool commands/results reviewed. Helper/private reasoning records were not used as handoff prose.
 
@@ -770,4 +770,4 @@ These do not expand automatic scope. Frozen items are not checkable from this ma
 
 The user approved committing and pushing the exact 44-path first batch. Measurement/report preservation remains a separate batch; this approval does not authorize restoration, relocation or measurement refreshes.
 
-Source hashes and upstream were rechecked. Approved artifact bytes were copied into the isolated checkout and the preservation annotations were updated. Publication will use the approved paths only. After pushing, fetch and compare every approved local file’s Git blob ID against origin/main.
+Source hashes and upstream were rechecked. Only approved files were committed and pushed from the isolated checkout. After fetching origin, all 44 approved file contents matched origin/main. The shared workspace index and pre-existing work were not used.

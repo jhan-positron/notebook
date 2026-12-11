@@ -41,18 +41,41 @@ Preparation checkout: `claude-dev-eros:/tmp/codex-handoff-20261211-repo`, based 
 
 ## Current state
 
-Preparation is complete for the handoff/exporter batch. The user approved both this batching scope and publication of the exact 44-file first batch. The approved files are prepared for commit and push from the isolated checkout. Seven excluded chats and all pre-existing workspace changes remain outside the batch. Handoffs describe historical outcomes, including completed reviews, rejected installation attempts and tests that were still pending when each chat ended.
+Preparation is complete for the handoff/exporter batch. The user approved both this batching scope and publication of the exact 44-file first batch. The approved batch was committed and pushed from the isolated checkout. A fetch and content comparison verified all 44 approved files on origin/main. Seven excluded chats and all pre-existing workspace changes remain outside the batch. Handoffs describe historical outcomes, including completed reviews, rejected installation attempts and tests that were still pending when each chat ended.
 
 The full artifact work is not complete: 56 changed mirrors, 13 missing canonical paths, unresolved mappings and report lineage walks remain separately listed. In particular, changed measurement records must be approved with their associated reports, generators and inventories as a consistent set. Missing canonical paths never authorize deleting their mirrors.
 
 ## Open items / next steps
 
-- Publication of the exact 44 paths is approved. Measurement/report preservation remains a separate batch.
-- Recheck origin/main and source hashes. Apply only approved files to the isolated checkout; preserve the shared workspace and its index.
-- After approval, use the prescribed Add Codex handoff messages and bundle artifact actions only as shown at the gate.
-- Push without force. Fetch origin and compare each approved local file’s Git blob ID with origin/main, including registry files and any accidentally omitted path.
-- Continue deferred lineage work before claiming complete artifact preservation. Existing new report labels are a dependency starting point, not a complete inventory.
+- Publication of the first batch is complete. The shared workspace index was not used.
+- Continue the separately deferred measurement/report preservation work. The 56 changed mirrors and incomplete lineage inventories are not approved for refresh by this publication.
+- Resolve the 13 missing canonical paths without deleting their preserved copies.
+- Keep the unresolved and unreachable mappings distinct from confirmed missing files.
 
 ## Gotchas & decisions
 
-The initial workspace contained modified/untracked work from earlier runs. A failed pull is not permission to discard it. Automatic-scope discovery is limited to the active Codex home. Foreign historical handoffs are not used to invent new local chat scope. The current chat will gain approval/publication evidence after this draft; update its outcome only when that evidence exists.
+The initial workspace contained modified/untracked work from earlier runs. A failed pull is not permission to discard it. Automatic-scope discovery is limited to the active Codex home. Foreign historical handoffs are not used to invent new local chat scope. The publication receipt below records the completed push and verification.
+
+## Approved publication
+
+The user approved the 44-file batch. Fifteen commits published it through `fc39d0e52827f3e816e4a4bc5bb65876fd1c04df`. After fetching origin, Git blob IDs (identifiers for file contents) matched for every approved local file: **on origin/main: 44 of 44 files, contents match**. This receipt updates only already-approved documentation paths.
+
+The exporter artifacts retain their canonical bytes. Both preserved test suites passed: 15 tests in the source tree and 14 tests in the installed tree. Measurement/report preservation remains deferred.
+
+Commits in the initial publication:
+
+- `9718461aa7a5348a1258aadb367ded6262b59ccd` — Add Codex handoff: analyze-throughput-scaling-anomaly (20261205..20261205)
+- `aff72e76e3f7c740e7915fa471dcdd06319c5f61` — Add Codex handoff: diagnose-kernel-scaling-regression (20261206..20261207)
+- `a17fd5ff29b602c7130cf8b5edb6949a1d9a1878` — Add Codex handoff: run-hook-design-review (20261207..20261208)
+- `1295049b5af145759920ee93b34c36a1eb7e555d` — Add Codex handoff: install-glow (20261208..20261208)
+- `8367b3c3d0c76d9ebb4d4375181c6580493b2c2d` — Add Codex handoff: review-prefetcher-hypothesis (20261208..20261208)
+- `ac76c1074bab77f1f957deffe92434e066d10a6c` — Add Codex handoff: review-test-results-table (20261208..20261208)
+- `8c8a0b092745d42fe0226ab9445ccc6eb11331fb` — Add Codex handoff: rank-asmread-scaling-hypotheses (20261208..20261210)
+- `e05cabbc4319e49f3377210c0053ab25f59f3d71` — Add Codex handoff: restore-codex-keyboard-settings (20261208..20261208)
+- `9e698611f94f9736fab54c9211574d8e39f05369` — Add Codex handoff: verify-conversation-logging-hook (20261208..20261209)
+- `6dc9c4be8ae08651af1be01d45d0509de248ec99` — Add Codex handoff: check-positron-holiday-schedule (20261209..20261209)
+- `55f17c8abf9ded88dd9787df9b3e2a688b50bc96` — Add Codex handoff: refine-load-prefetch-hypothesis (20261210..20261210)
+- `d5edc5d9b2a132cc475eaf9bfd2a10f551615727` — Add Codex handoff: simplify-codex-conversation-logs (20261210..20261210)
+- `42716e4b976bd524bd9ca7f22da34cb2adbdd2e9` — Add Codex handoff: suggest-causal-chain-alternatives (20261210..20261210)
+- `34325bfbf930c701cbab009ec5646721799e5063` — Add Codex handoff: request-prefetch-plan-review (20261210..20261210)
+- `fc39d0e52827f3e816e4a4bc5bb65876fd1c04df` — Add Codex handoff: generate-codex-handoff (20261211..20261211)
